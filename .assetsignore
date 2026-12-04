@@ -1,0 +1,9 @@
+# Files that should not be published to the live site
+.git
+.gitignore
+.assetsignore
+wrangler.jsonc
+README.md
+docs
+node_modules
+.wrangler

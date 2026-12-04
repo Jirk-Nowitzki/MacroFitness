@@ -1,29 +1,28 @@
 /*
- * MacroFitness core: storage, accounts, units, plan math and shared UI.
+ * MacroFitness core: accounts, storage, units, plan math and shared UI.
  *
- * All data is stored per account in the browser's localStorage under
- * "mf:user:<accountId>". The Store object is the only place that touches
- * storage, so it can later be swapped for a server/database (see
- * docs/SOCIAL_SIGN_IN.md) without changing the pages.
+ * Sign-in and storage use Supabase (https://supabase.com). Each user's data
+ * is one JSON document in the public.user_data table, protected by
+ * row-level security so people can only read and write their own row.
+ * A copy is kept in localStorage so pages load instantly and changes made
+ * offline (or just before leaving a page) are synced on the next visit.
+ * The Store object is the only place that touches storage.
  */
 (function () {
   'use strict';
 
-  // ---------------------------------------------------------------- storage
-  const KEY_ACCOUNTS = 'mf:accounts';
-  const KEY_CURRENT = 'mf:current';
-  const KEY_USER = 'mf:user:';
+  // --------------------------------------------------------------- supabase
+  const SUPABASE_URL = 'https://snxcugutvkmgnjqbsvir.supabase.co';
+  // Publishable key: designed to be public. Access is controlled by the
+  // row-level security policy on public.user_data, not by this key.
+  const SUPABASE_KEY = 'sb_publishable_Y1BbTWuSWiUOvgT1ayY9lA_MLbKCXrE';
+  const sb = window.supabase
+    ? window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } })
+    : null;
 
-  function read(key, fallback) {
-    try {
-      const raw = localStorage.getItem(key);
-      return raw ? JSON.parse(raw) : fallback;
-    } catch (e) {
-      return fallback;
-    }
-  }
-  function write(key, value) {
-    localStorage.setItem(key, JSON.stringify(value));
+  // ---------------------------------------------------------------- storage
+  function readLocal(key) {
+    try { const raw = localStorage.getItem(key); return raw ? JSON.parse(raw) : null; } catch (e) { return null; }
   }
   function uid() {
     return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -31,7 +30,7 @@
   function emptyData() {
     return {
       version: 1,
-      profile: null,      // { sex, age, heightCm, weightKg, goalWeightKg, activity, goal, units }
+      profile: null,      // { sex, age, heightCm, weightKg, goalWeightKg, activity, goal, diet, units }
       targets: null,      // { calories, protein, carbs, fat, custom }
       onboarded: false,
       meals: [],          // { id, date, type, name, protein, carbs, fat, calories }
@@ -43,43 +42,96 @@
     };
   }
 
+  let user = null;   // Supabase auth user
+  let cache = null;  // { data, updatedAt, dirty }
+  let warned = false;
+  const cacheKey = () => 'mf:cache:' + user.id;
+  function writeCache() { try { localStorage.setItem(cacheKey(), JSON.stringify(cache)); } catch (e) { /* storage full or blocked */ } }
+
+  function accountFrom(u) {
+    const m = u.user_metadata || {};
+    return {
+      id: u.id,
+      email: u.email || '',
+      name: m.full_name || m.name || (u.email || '').split('@')[0] || 'Friend',
+      provider: (u.app_metadata && u.app_metadata.provider) || 'email'
+    };
+  }
+
+  async function pushRemote() {
+    if (!sb || !user || !cache || !cache.dirty) return true;
+    const stamp = cache.updatedAt;
+    const { error } = await sb.from('user_data').upsert({ user_id: user.id, data: cache.data, updated_at: stamp });
+    if (error) {
+      if (!warned) { warned = true; toast('Couldn\'t sync to your account. Changes are kept on this device and will sync later.'); }
+      console.error('MacroFitness sync failed', error);
+      return false;
+    }
+    if (cache.updatedAt === stamp) { cache.dirty = false; writeCache(); }
+    return true;
+  }
+
   const Store = {
     uid,
-    accounts() { return read(KEY_ACCOUNTS, []); },
-    currentId() { return localStorage.getItem(KEY_CURRENT); },
-    current() {
-      const id = this.currentId();
-      return this.accounts().find(a => a.id === id) || null;
+    client: sb,
+
+    /** Load the signed-in user and their data. Resolves to the account, or null when signed out. */
+    async init() {
+      if (!sb) throw new Error('Could not load the sign-in library.');
+      const { data: { session } } = await sb.auth.getSession();
+      if (!session) return null;
+      user = session.user;
+      const local = readLocal(cacheKey());
+      const { data: row, error } = await sb.from('user_data').select('data, updated_at').eq('user_id', user.id).maybeSingle();
+      if (error) {
+        // Offline or server problem: carry on with the copy on this device.
+        console.error('MacroFitness load failed', error);
+        if (!local) throw new Error('Could not load your data. Check your connection and try again.');
+        cache = local;
+        toast('Offline: showing the data saved on this device.');
+      } else if (local && local.dirty && (!row || local.updatedAt > row.updated_at)) {
+        cache = local;          // unsynced changes made on this device are newest
+        pushRemote();
+      } else {
+        cache = { data: row ? row.data : emptyData(), updatedAt: row ? row.updated_at : new Date(0).toISOString(), dirty: false };
+        writeCache();
+      }
+      return accountFrom(user);
     },
-    createAccount(name, email) {
-      const account = { id: uid(), name: name.trim(), email: (email || '').trim(), provider: 'local', createdAt: new Date().toISOString() };
-      const list = this.accounts();
-      list.push(account);
-      write(KEY_ACCOUNTS, list);
-      write(KEY_USER + account.id, emptyData());
-      localStorage.setItem(KEY_CURRENT, account.id);
-      return account;
+    current() { return user ? accountFrom(user) : null; },
+    data() { return Object.assign(emptyData(), JSON.parse(JSON.stringify(cache.data || {}))); },
+    save(data) {
+      cache = { data, updatedAt: new Date().toISOString(), dirty: true };
+      writeCache();
+      pushRemote();
     },
-    updateAccount(changes) {
-      const id = this.currentId();
-      write(KEY_ACCOUNTS, this.accounts().map(a => (a.id === id ? Object.assign({}, a, changes) : a)));
-    },
-    signIn(id) { localStorage.setItem(KEY_CURRENT, id); },
-    signOut() { localStorage.removeItem(KEY_CURRENT); },
-    deleteAccount(id) {
-      write(KEY_ACCOUNTS, this.accounts().filter(a => a.id !== id));
-      localStorage.removeItem(KEY_USER + id);
-      if (this.currentId() === id) this.signOut();
-    },
-    data() {
-      return Object.assign(emptyData(), read(KEY_USER + this.currentId(), {}));
-    },
-    save(data) { write(KEY_USER + this.currentId(), data); },
     update(fn) {
       const d = this.data();
       fn(d);
       this.save(d);
       return d;
+    },
+    flush() { return pushRemote(); },
+    async updateAccount(changes) {
+      if (!changes.name) return;
+      const { data, error } = await sb.auth.updateUser({ data: { full_name: changes.name } });
+      if (error) throw error;
+      user = data.user;
+    },
+    async signOut() {
+      if (user && cache && cache.dirty) await pushRemote();
+      if (user && cache && !cache.dirty) localStorage.removeItem(cacheKey());
+      await sb.auth.signOut();
+      user = null; cache = null;
+    },
+    /** Delete all of this user's MacroFitness data, then sign out. */
+    async deleteData() {
+      const { error } = await sb.from('user_data').delete().eq('user_id', user.id);
+      if (error) throw error;
+      localStorage.removeItem(cacheKey());
+      cache = null;
+      await sb.auth.signOut();
+      user = null;
     },
     exportJSON() {
       return JSON.stringify({ app: 'MacroFitness', exportedAt: new Date().toISOString(), account: this.current(), data: this.data() }, null, 2);
@@ -91,6 +143,9 @@
       this.save(Object.assign(emptyData(), data));
     }
   };
+
+  // Try to sync anything unsaved when the user leaves or hides the page.
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') pushRemote(); });
 
   // ------------------------------------------------------------------ dates
   const pad = n => String(n).padStart(2, '0');
@@ -239,12 +294,19 @@
   }
 
   /**
-   * Guard + layout for app pages. Redirects to sign in / onboarding when
-   * needed and returns the signed-in account, or null when redirecting.
+   * Guard + layout for app pages. Loads the signed-in user's data, redirects
+   * to sign in / onboarding when needed, and resolves to the account, or to
+   * null when redirecting.
    */
-  function initPage(active, opts) {
+  async function initPage(active, opts) {
     opts = opts || {};
-    const account = Store.current();
+    let account;
+    try {
+      account = await Store.init();
+    } catch (e) {
+      document.body.insertAdjacentHTML('afterbegin', '<div class="container" style="padding-top:2rem"><div class="banner severe"><span class="icon">⚠️</span><div><strong>Something went wrong.</strong><br><span class="small">' + esc(e.message) + '</span></div></div></div>');
+      return null;
+    }
     if (!account) { location.replace('login.html'); return null; }
     const data = Store.data();
     if (!opts.allowNotOnboarded && !data.onboarded) { location.replace('onboarding.html'); return null; }
@@ -263,7 +325,7 @@
       '</div>';
     document.body.prepend(header);
     document.body.insertAdjacentHTML('beforeend', footerHTML());
-    $('#signout').addEventListener('click', () => { Store.signOut(); location.href = 'login.html'; });
+    $('#signout').addEventListener('click', async () => { await Store.signOut(); location.href = 'login.html'; });
     return account;
   }
 
@@ -290,6 +352,7 @@
   }
 
   window.MF = {
+    SUPABASE: { url: SUPABASE_URL, key: SUPABASE_KEY },
     Store, Dates, Units, ACTIVITY, GOALS, DIETS, calcPlan, kcal, sicknessOn,
     esc, $, $$, num, fmtN, signed, round, toast, initPage, footerHTML, query, macroBar, dayTotals, sortedWeights
   };

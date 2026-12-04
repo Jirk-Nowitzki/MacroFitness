@@ -56,10 +56,10 @@
     </div>
   </main>
 
+  <script src="js/vendor/supabase.js"></script>
   <script src="js/core.js"></script>
   <script>
-    (function () {
-      const account = MF.initPage('dashboard');
+    MF.initPage('dashboard').then(function (account) {
       if (!account) return;
       const { Store, Dates, Units, esc, $, fmtN, macroBar, dayTotals, sortedWeights, sicknessOn } = MF;
 
@@ -174,7 +174,7 @@
       });
 
       render();
-    })();
+    });
   </script>
 </body>
 </html>

@@ -58,10 +58,11 @@
     </div>
   </main>
 
+  <script src="js/vendor/supabase.js"></script>
   <script src="js/core.js"></script>
   <script>
-    (function () {
-      if (!MF.initPage('weight')) return;
+    MF.initPage('weight').then(function (account) {
+      if (!account) return;
       const { Store, Dates, Units, esc, $, $$, fmtN, sortedWeights } = MF;
       let range = 90;
 
@@ -226,7 +227,7 @@
       window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => chart(Store.data()), 150); });
 
       render();
-    })();
+    });
   </script>
 </body>
 </html>

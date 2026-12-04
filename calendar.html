@@ -50,10 +50,11 @@
     </div>
   </main>
 
+  <script src="js/vendor/supabase.js"></script>
   <script src="js/core.js"></script>
   <script>
-    (function () {
-      if (!MF.initPage('calendar')) return;
+    MF.initPage('calendar').then(function (account) {
+      if (!account) return;
       const { Store, Dates, Units, esc, $, fmtN, dayTotals, sicknessOn, macroBar } = MF;
 
       const start = Dates.isValid(MF.query('date')) ? MF.query('date') : Dates.today();
@@ -165,7 +166,7 @@
       $('#this').addEventListener('click', () => { view = new Date(); view.setDate(1); selected = Dates.today(); render(); });
 
       render();
-    })();
+    });
   </script>
 </body>
 </html>

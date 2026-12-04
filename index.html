@@ -281,7 +281,7 @@
   <script>
     document.getElementById('year').textContent = new Date().getFullYear();
     // Send signed-in users straight to their dashboard
-    if (localStorage.getItem('mf:current')) {
+    if (localStorage.getItem('sb-snxcugutvkmgnjqbsvir-auth-token')) {
       document.getElementById('nav-app').textContent = 'Open app';
       document.querySelectorAll('.app-link, #nav-app').forEach(function (a) { a.href = 'dashboard.html'; });
     }

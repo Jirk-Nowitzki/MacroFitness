@@ -55,7 +55,11 @@
                 <div class="field"><label for="tc">Carbs</label><div class="input-unit"><input id="tc" type="number" min="0" required><span>g</span></div></div>
                 <div class="field"><label for="tf">Fat</label><div class="input-unit"><input id="tf" type="number" min="0" required><span>g</span></div></div>
               </div>
-              <p style="margin-bottom:1rem">= <strong id="tkcal"></strong> kcal per day</p>
+              <div class="field" style="max-width:220px">
+                <label for="tcal">Calories per day</label>
+                <div class="input-unit"><input id="tcal" type="number" min="0" step="10"><span>kcal</span></div>
+              </div>
+              <p class="muted small" id="tkcal-hint" style="margin:-.5rem 0 1rem"></p>
               <div class="row">
                 <button class="btn btn-primary" type="submit">Save targets</button>
                 <button class="btn" type="button" id="userec">Use recommended</button>
@@ -127,11 +131,16 @@
       function loadTargets(d) {
         const rec = calcPlan(Object.assign({}, d.profile, { weightKg: (sortedWeights(d).pop() || {}).kg || d.profile.weightKg }));
         $('#rec').textContent = 'Recommended for you: ' + fmtN(rec.calories) + ' kcal (' + rec.protein + ' g protein, ' + rec.carbs + ' g carbs, ' + rec.fat + ' g fat).' + (d.targets.custom ? ' You are using custom targets.' : '');
-        $('#tp').value = d.targets.protein; $('#tc').value = d.targets.carbs; $('#tf').value = d.targets.fat;
+        $('#tp').value = d.targets.protein; $('#tc').value = d.targets.carbs; $('#tf').value = d.targets.fat; $('#tcal').value = d.targets.calories;
         updateKcal();
         $('#userec').dataset.rec = JSON.stringify(rec);
       }
-      function updateKcal() { $('#tkcal').textContent = fmtN(kcal($('#tp').value, $('#tc').value, $('#tf').value)); }
+      // The calorie target is typed in. The hint shows what the macros above add up to.
+      function updateKcal() {
+        const fromMacros = kcal($('#tp').value, $('#tc').value, $('#tf').value);
+        $('#tcal').placeholder = fromMacros;
+        $('#tkcal-hint').textContent = 'Your protein, carbs and fat add up to about ' + fmtN(fromMacros) + ' kcal. Leave this blank to use that.';
+      }
       ['tp', 'tc', 'tf'].forEach(id => $('#' + id).addEventListener('input', updateKcal));
 
       $('#units').addEventListener('change', () => {
@@ -174,7 +183,10 @@
       $('#targets').addEventListener('submit', e => {
         e.preventDefault();
         const p = Math.round(num($('#tp').value)), c = Math.round(num($('#tc').value)), f = Math.round(num($('#tf').value));
-        Store.update(d => { d.targets = { protein: p, carbs: c, fat: f, calories: kcal(p, c, f), custom: true }; });
+        const typed = $('#tcal').value.trim();
+        const calories = typed === '' ? kcal(p, c, f) : Math.round(num(typed));
+        if (calories < 0) return MF.toast('Calories cannot be negative');
+        Store.update(d => { d.targets = { protein: p, carbs: c, fat: f, calories, custom: true }; });
         MF.toast('Targets saved');
         loadTargets(Store.data());
       });

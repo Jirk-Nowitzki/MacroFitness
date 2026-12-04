@@ -26,13 +26,15 @@
   <script src="js/core.js"></script>
   <script>
     (function () {
-      const { Store, Units, ACTIVITY, GOALS, calcPlan, esc, $, $$, num, fmtN, Dates } = MF;
+      const { Store, Units, ACTIVITY, GOALS, DIETS, calcPlan, esc, $, $$, num, fmtN, Dates } = MF;
       const account = MF.initPage('onboarding', { allowNotOnboarded: true, hideNav: true });
       if (!account) return;
 
       const tourOnly = MF.query('tour') === '1' && Store.data().onboarded;
       const saved = Store.data().profile || {};
-      const p = Object.assign({ sex: '', age: '', heightCm: null, weightKg: null, goalWeightKg: null, activity: '', goal: '', units: 'imperial' }, saved);
+      const p = Object.assign({ sex: '', age: '', heightCm: null, weightKg: null, goalWeightKg: null, activity: '', goal: '', diet: 'balanced', units: 'imperial' }, saved);
+      if (!GOALS[p.goal]) p.goal = '';
+      if (!ACTIVITY[p.activity]) p.activity = '';
       const firstName = account.name.split(/\s+/)[0];
 
       // ------------------------------------------------------------ steps
@@ -61,11 +63,11 @@
             </div>
             <div class="field" style="max-width:200px">
               <label for="age">Age</label>
-              <div class="input-unit"><input id="age" type="number" inputmode="numeric" min="13" max="100" value="${esc(p.age)}"><span>years</span></div>
+              <div class="input-unit"><input id="age" type="number" inputmode="numeric" min="18" max="80" value="${esc(p.age)}"><span>years</span></div>
             </div>`,
           bind: () => bindOptions('sex'),
           collect: () => { p.age = parseInt($('#age').value, 10) || ''; },
-          validate: () => !p.sex ? 'Choose an option for sex.' : (!(p.age >= 13 && p.age <= 100) ? 'Enter an age between 13 and 100.' : '')
+          validate: () => !p.sex ? 'Choose an option for sex.' : (!(p.age >= 18 && p.age <= 80) ? 'Enter an age between 18 and 80.' : '')
         },
         {
           id: 'body',
@@ -134,18 +136,30 @@
                 </button>`).join('')}
             </div>`,
           bind: () => bindOptions('goal'),
-          validate: () => !p.goal ? 'Choose a goal.' : ''
+          validate: () => {
+            if (!p.goal) return 'Choose a goal.';
+            const plan = calcPlan(p);
+            if (plan.tooLow) return 'That goal works out to ' + fmtN(plan.calories) + ' calories a day, below the safe minimum of ' + fmtN(plan.minimum) + '. Choose a milder goal, or talk to a doctor about weight loss at this level.';
+            return '';
+          }
         },
         {
           id: 'plan',
+          bind: () => {
+            $$('[data-diet]').forEach(b => b.addEventListener('click', () => { p.diet = b.dataset.diet; render(); }));
+          },
           render: () => {
             const plan = calcPlan(p);
             return `
               <h1>Your daily plan</h1>
-              <p class="lead">Based on ${esc(GOALS[p.goal].label.toLowerCase())} with a ${esc(ACTIVITY[p.activity].label.toLowerCase())} lifestyle.</p>
+              <p class="lead">${esc(GOALS[p.goal].label)} (${esc(GOALS[p.goal].desc)}) with a ${esc(ACTIVITY[p.activity].label.toLowerCase())} activity level.</p>
               <div class="plan-total">
                 <div class="big">${fmtN(plan.calories)}</div>
                 <div class="muted">calories per day</div>
+              </div>
+              <label>Diet type</label>
+              <div class="segmented" id="diet" role="group" aria-label="Diet type" style="margin-bottom:1rem">
+                ${Object.entries(DIETS).map(([k, d]) => `<button type="button" data-diet="${k}" class="${p.diet === k ? 'active' : ''}">${d.label}</button>`).join('')}
               </div>
               <div class="grid grid-3" style="gap:.75rem">
                 <div class="stat"><div class="label"><span class="dot protein" style="display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:5px"></span>Protein</div><div class="value">${plan.protein}<small> g</small></div></div>
@@ -154,9 +168,10 @@
               </div>
               <details style="margin-top:1.25rem">
                 <summary class="muted small" style="cursor:pointer">How was this worked out?</summary>
-                <p class="muted small" style="margin-top:.6rem">Your body burns about <b>${fmtN(plan.bmr)}</b> calories at rest (Mifflin-St Jeor equation), or about <b>${fmtN(plan.tdee)}</b> with your activity level.
-                ${GOALS[p.goal].adjust ? `We ${GOALS[p.goal].adjust < 0 ? 'took away' : 'added'} ${Math.abs(GOALS[p.goal].adjust)} calories for your goal. ` : ''}
-                Protein is set to support muscle, fat is 25% of calories, and carbs make up the rest. These are estimates: adjust them in Settings if your weight trend says otherwise after 2–3 weeks.</p>
+                <p class="muted small" style="margin-top:.6rem">Your body burns about <b>${fmtN(plan.bmr)}</b> calories at rest (Mifflin-St Jeor equation), or about <b>${fmtN(plan.tdee)}</b> at your activity level.
+                ${GOALS[p.goal].adjust ? `We ${GOALS[p.goal].adjust < 0 ? 'took away' : 'added'} ${fmtN(Math.abs(GOALS[p.goal].adjust))} calories a day for your goal. ` : ''}
+                The ${esc(DIETS[p.diet].label.toLowerCase())} diet gets ${Math.round(DIETS[p.diet].protein * 1000) / 10}% of calories from protein, ${Math.round(DIETS[p.diet].carbs * 1000) / 10}% from carbs and ${Math.round(DIETS[p.diet].fat * 1000) / 10}% from fat. This is the same method as the calculator.net macro calculator.
+                These are estimates: adjust them in Settings if your weight trend says otherwise after 2–3 weeks.</p>
               </details>`;
           }
         },
@@ -262,7 +277,7 @@
       function savePlan() {
         const plan = calcPlan(p);
         Store.update(d => {
-          d.profile = { sex: p.sex, age: p.age, heightCm: p.heightCm, weightKg: p.weightKg, goalWeightKg: p.goalWeightKg, activity: p.activity, goal: p.goal, units: p.units };
+          d.profile = { sex: p.sex, age: p.age, heightCm: p.heightCm, weightKg: p.weightKg, goalWeightKg: p.goalWeightKg, activity: p.activity, goal: p.goal, diet: p.diet, units: p.units };
           if (!d.targets || !d.targets.custom) d.targets = { calories: plan.calories, protein: plan.protein, carbs: plan.carbs, fat: plan.fat, custom: false };
           const today = Dates.today();
           const existing = d.weights.find(w => w.date === today);

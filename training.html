@@ -31,10 +31,11 @@
     </div>
   </main>
 
+  <script src="js/vendor/supabase.js"></script>
   <script src="js/core.js"></script>
   <script>
-    (function () {
-      if (!MF.initPage('training')) return;
+    MF.initPage('training').then(function (account) {
+      if (!account) return;
       const { Store, Dates, Units, esc, $, $$, num, fmtN, sicknessOn } = MF;
       const DAYS = [[1, 'Monday'], [2, 'Tuesday'], [3, 'Wednesday'], [4, 'Thursday'], [5, 'Friday'], [6, 'Saturday'], [0, 'Sunday']];
       const TEMPLATES = {
@@ -367,7 +368,7 @@
       });
 
       showTab(tab);
-    })();
+    });
   </script>
 </body>
 </html>

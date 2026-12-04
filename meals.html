@@ -77,10 +77,11 @@
     </div>
   </main>
 
+  <script src="js/vendor/supabase.js"></script>
   <script src="js/core.js"></script>
   <script>
-    (function () {
-      if (!MF.initPage('meals')) return;
+    MF.initPage('meals').then(function (account) {
+      if (!account) return;
       const { Store, Dates, esc, $, num, kcal, fmtN, macroBar, dayTotals } = MF;
       const TYPES = { breakfast: 'Breakfast', lunch: 'Lunch', dinner: 'Dinner', snack: 'Snacks' };
 
@@ -204,7 +205,7 @@
       $('#date').addEventListener('change', e => { if (Dates.isValid(e.target.value)) setDate(e.target.value); });
 
       render();
-    })();
+    });
   </script>
 </body>
 </html>

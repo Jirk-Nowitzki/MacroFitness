@@ -14,65 +14,178 @@
 
   <main>
     <div class="container auth">
-      <div class="card">
-        <h1>Welcome to MacroFitness</h1>
-        <p class="muted" style="margin-bottom:1.5rem">Create your profile to get a personal plan in about two minutes.</p>
+      <div class="card" id="card">
+        <h1 id="title">Welcome back</h1>
+        <p class="muted" id="lead" style="margin-bottom:1.25rem">Sign in to see your plan and progress.</p>
 
-        <form id="create">
-          <div class="field">
-            <label for="name">Your name</label>
-            <input id="name" autocomplete="name" required maxlength="60" placeholder="e.g. Alex Morgan">
-          </div>
-          <div class="field">
-            <label for="email">Email <span class="muted">(optional)</span></label>
-            <input id="email" type="email" autocomplete="email" maxlength="120" placeholder="you@example.com">
-          </div>
-          <button class="btn btn-primary btn-block" type="submit">Create profile &amp; get started</button>
-        </form>
-
-        <div id="existing" hidden>
-          <div class="divider">or continue as</div>
-          <div id="profiles"></div>
+        <div class="segmented" id="mode" role="group" aria-label="Sign in or create account" style="margin-bottom:1.25rem;width:100%">
+          <button type="button" data-mode="signin" class="active" style="flex:1">Sign in</button>
+          <button type="button" data-mode="signup" style="flex:1">Create account</button>
         </div>
 
-        <p class="muted small" style="margin-top:1.5rem">Your data is saved privately in this browser on this device. You can export a backup from Settings at any time.</p>
+        <div id="providers" hidden>
+          <div class="stack" id="provider-buttons" style="--gap:.5rem"></div>
+          <div class="divider">or use email</div>
+        </div>
+
+        <form id="form" novalidate>
+          <div class="field" id="name-field" hidden>
+            <label for="name">Your name</label>
+            <input id="name" autocomplete="name" maxlength="60" placeholder="e.g. Alex Morgan">
+          </div>
+          <div class="field" id="email-field">
+            <label for="email">Email</label>
+            <input id="email" type="email" autocomplete="email" maxlength="120" required>
+          </div>
+          <div class="field" id="password-field">
+            <label for="password" class="row between" style="display:flex"><span>Password</span><a href="#" id="forgot" class="small">Forgot password?</a></label>
+            <input id="password" type="password" autocomplete="current-password" minlength="6" required>
+          </div>
+          <button class="btn btn-primary btn-block" type="submit" id="submit">Sign in</button>
+        </form>
+
+        <p id="message" class="small" role="status" style="margin-top:1rem"></p>
       </div>
     </div>
   </main>
 
+  <script src="js/vendor/supabase.js"></script>
   <script src="js/core.js"></script>
   <script>
     (function () {
-      const { Store, $, esc } = MF;
+      const { Store, $, $$, esc } = MF;
+      const sb = Store.client;
       document.body.insertAdjacentHTML('beforeend', MF.footerHTML());
+      let mode = 'signin';
+      // Read before the Supabase client clears the address bar.
+      const arrivedForRecovery = /type=recovery/.test(location.hash);
 
-      function go() {
-        location.href = Store.data().onboarded ? 'dashboard.html' : 'onboarding.html';
+      function message(text, kind) {
+        const el = $('#message');
+        el.textContent = text || '';
+        el.style.color = kind === 'error' ? 'var(--danger)' : kind === 'ok' ? 'var(--accent)' : 'var(--muted)';
+      }
+      function busy(on, label) {
+        $('#submit').disabled = on;
+        if (label) $('#submit').textContent = label;
       }
 
-      $('#create').addEventListener('submit', e => {
+      function setMode(m) {
+        mode = m;
+        $$('#mode button').forEach(b => b.classList.toggle('active', b.dataset.mode === m));
+        const texts = {
+          signin: ['Welcome back', 'Sign in to see your plan and progress.', 'Sign in'],
+          signup: ['Create your account', 'Get a personal plan in about two minutes. Your data is saved to your account.', 'Create account'],
+          forgot: ['Reset your password', 'Enter your email and we\'ll send you a link to choose a new password.', 'Send reset link'],
+          recover: ['Choose a new password', 'Enter a new password for your account.', 'Save new password']
+        }[m];
+        $('#title').textContent = texts[0];
+        $('#lead').textContent = texts[1];
+        $('#submit').textContent = texts[2];
+        $('#mode').hidden = m === 'forgot' || m === 'recover';
+        $('#name-field').hidden = m !== 'signup';
+        $('#email-field').hidden = m === 'recover';
+        $('#password-field').hidden = m === 'forgot';
+        $('#forgot').hidden = m !== 'signin';
+        $('#password').autocomplete = m === 'signin' ? 'current-password' : 'new-password';
+        $('#providers').hidden = !(m === 'signin' || m === 'signup') || !$('#provider-buttons').children.length;
+        message('');
+      }
+
+      async function goToApp() {
+        const account = await Store.init();
+        if (!account) return;
+        location.replace(Store.data().onboarded ? 'dashboard.html' : 'onboarding.html');
+      }
+
+      $('#mode').addEventListener('click', e => { const b = e.target.closest('[data-mode]'); if (b) setMode(b.dataset.mode); });
+      $('#forgot').addEventListener('click', e => { e.preventDefault(); setMode('forgot'); });
+
+      $('#form').addEventListener('submit', async e => {
         e.preventDefault();
-        const name = $('#name').value.trim();
-        if (!name) return;
-        Store.createAccount(name, $('#email').value);
-        go();
+        const email = $('#email').value.trim(), password = $('#password').value;
+        if (mode !== 'recover' && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return message('Enter a valid email address.', 'error');
+        if (mode !== 'forgot' && password.length < 6) return message('Passwords need at least 6 characters.', 'error');
+        const label = $('#submit').textContent;
+        busy(true, 'Please wait…');
+        let leaving = false;
+        try {
+          if (mode === 'signin') {
+            const { error } = await sb.auth.signInWithPassword({ email, password });
+            if (error) throw error;
+            leaving = true;
+            await goToApp();
+            return;
+          }
+          if (mode === 'signup') {
+            const name = $('#name').value.trim();
+            if (!name) return message('Enter your name.', 'error');
+            const { data, error } = await sb.auth.signUp({
+              email, password,
+              options: { data: { full_name: name }, emailRedirectTo: new URL('onboarding.html', location.href).href }
+            });
+            if (error) throw error;
+            if (data.session) { leaving = true; await goToApp(); return; }
+            setMode('signin');
+            $('#email').value = email;
+            message('Check your inbox: we sent a link to ' + email + '. Click it to confirm your account, then you\'re in.', 'ok');
+            return;
+          }
+          if (mode === 'forgot') {
+            const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: new URL('login.html', location.href).href });
+            if (error) throw error;
+            setMode('signin');
+            message('If there\'s an account for ' + email + ', a reset link is on its way.', 'ok');
+            return;
+          }
+          if (mode === 'recover') {
+            const { error } = await sb.auth.updateUser({ password });
+            if (error) throw error;
+            message('Password updated.', 'ok');
+            leaving = true;
+            await goToApp();
+            return;
+          }
+        } catch (err) {
+          const text = /invalid login credentials/i.test(err.message) ? 'Wrong email or password.'
+            : /email not confirmed/i.test(err.message) ? 'Please confirm your email first: check your inbox for the link we sent.'
+            : /already registered/i.test(err.message) ? 'There\'s already an account with that email. Sign in instead.'
+            : err.message;
+          message(text, 'error');
+          leaving = false;
+        } finally {
+          // setMode() may have changed the button text; keep it unless we're leaving the page
+          if (!leaving) busy(false, $('#submit').textContent === 'Please wait…' ? label : null);
+        }
       });
 
-      const accounts = Store.accounts();
-      if (accounts.length) {
-        $('#existing').hidden = false;
-        $('#profiles').innerHTML = accounts.map(a =>
-          '<button class="profile-btn" data-id="' + esc(a.id) + '">' +
-          '<span class="avatar" aria-hidden="true">' + esc(a.name.split(/\s+/).map(s => s[0]).join('').slice(0, 2).toUpperCase()) + '</span>' +
-          '<span class="grow"><strong>' + esc(a.name) + '</strong><br><span class="muted small">' + esc(a.email || 'Local profile') + '</span></span>' +
-          '<span class="muted">→</span></button>').join('');
-        $('#profiles').addEventListener('click', e => {
-          const btn = e.target.closest('[data-id]');
-          if (!btn) return;
-          Store.signIn(btn.dataset.id);
-          go();
-        });
-      }
+      // Social sign-in buttons appear for each provider switched on in Supabase.
+      const PROVIDERS = [['google', 'Continue with Google'], ['apple', 'Continue with Apple']];
+      fetch(MF.SUPABASE.url + '/auth/v1/settings', { headers: { apikey: MF.SUPABASE.key } })
+        .then(r => r.ok ? r.json() : null)
+        .then(settings => {
+          const on = PROVIDERS.filter(([id]) => settings && settings.external && settings.external[id]);
+          if (!on.length) return;
+          $('#provider-buttons').innerHTML = on.map(([id, label]) => '<button type="button" class="btn btn-block" data-provider="' + id + '">' + esc(label) + '</button>').join('');
+          setMode(mode);
+        })
+        .catch(() => {});
+      $('#provider-buttons').addEventListener('click', async e => {
+        const b = e.target.closest('[data-provider]');
+        if (!b) return;
+        const { error } = await sb.auth.signInWithOAuth({ provider: b.dataset.provider, options: { redirectTo: new URL('login.html', location.href).href } });
+        if (error) message(error.message, 'error');
+      });
+
+      // Password reset links land here with a recovery session.
+      sb.auth.onAuthStateChange(event => { if (event === 'PASSWORD_RECOVERY') setMode('recover'); });
+
+      setMode(arrivedForRecovery ? 'recover' : 'signin');
+      // Already signed in (including returning from Google/Apple or an email link)? Go straight in.
+      setTimeout(() => {
+        if (mode === 'recover') return;
+        sb.auth.getSession().then(({ data }) => { if (data.session && mode !== 'recover') goToApp(); });
+      }, 0);
     })();
   </script>
 </body>

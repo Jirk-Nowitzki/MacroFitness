@@ -23,7 +23,7 @@
           <form id="profile">
             <div class="form-row">
               <div class="field"><label for="name">Name</label><input id="name" required maxlength="60"></div>
-              <div class="field"><label for="email">Email</label><input id="email" type="email" maxlength="120"></div>
+              <div class="field"><label for="email">Sign-in email</label><input id="email" type="email" readonly aria-readonly="true" title="The email you sign in with"></div>
             </div>
             <div class="form-row">
               <div class="field"><label for="sex">Sex</label><select id="sex"><option value="male">Male</option><option value="female">Female</option></select></div>
@@ -65,7 +65,7 @@
 
           <section class="card">
             <h2>Your data</h2>
-            <p class="muted small" style="margin-bottom:1rem">Your data is stored in this browser. Export a backup to move it to another device or keep it safe.</p>
+            <p class="muted small" style="margin-bottom:1rem">Your data is saved to your account, so it's there on any device you sign in on. You can also download a backup.</p>
             <div class="row">
               <button class="btn" id="export">Export backup</button>
               <label class="btn" style="margin:0;color:var(--text)">Import backup<input type="file" id="import" accept="application/json,.json" hidden></label>
@@ -76,8 +76,8 @@
           <section class="card">
             <h2>Account</h2>
             <div class="row">
-              <button class="btn" id="switch">Switch profile</button>
-              <button class="btn btn-danger" id="delete">Delete profile &amp; data</button>
+              <button class="btn" id="switch">Sign out</button>
+              <button class="btn btn-danger" id="delete">Delete my data</button>
             </div>
           </section>
         </div>
@@ -85,10 +85,10 @@
     </div>
   </main>
 
+  <script src="js/vendor/supabase.js"></script>
   <script src="js/core.js"></script>
   <script>
-    (function () {
-      const account = MF.initPage('settings');
+    MF.initPage('settings').then(function (account) {
       if (!account) return;
       const { Store, Units, ACTIVITY, GOALS, DIETS, calcPlan, esc, $, $$, num, fmtN, kcal, sortedWeights } = MF;
 
@@ -144,7 +144,7 @@
         heightRow(cm);
       });
 
-      $('#profile').addEventListener('submit', e => {
+      $('#profile').addEventListener('submit', async e => {
         e.preventDefault();
         const heightCm = readHeight(), age = parseInt($('#age').value, 10);
         const weightKg = Units.toKg(num($('#weight').value), units);
@@ -156,13 +156,17 @@
         const plan = calcPlan(profile);
         // Like calculator.net, don't give a plan below the safe minimum; nothing is saved.
         if (plan.tooLow) return MF.toast('That goal gives ' + fmtN(plan.calories) + ' kcal, below the safe minimum of ' + fmtN(plan.minimum) + '. Choose a milder goal.');
-        Store.updateAccount({ name: $('#name').value.trim() || account.name, email: $('#email').value.trim() });
+        const name = $('#name').value.trim();
+        if (name && name !== account.name) {
+          try { await Store.updateAccount({ name }); } catch (err) { return MF.toast('Could not update your name: ' + err.message); }
+        }
         Store.update(d => {
           d.profile = profile;
           if (!d.targets.custom) {
             d.targets = { calories: plan.calories, protein: plan.protein, carbs: plan.carbs, fat: plan.fat, custom: false };
           }
         });
+        await Store.flush();
         MF.toast('Details saved');
         setTimeout(() => location.reload(), 600);
       });
@@ -194,19 +198,19 @@
         if (!file) return;
         if (!confirm('Importing replaces all data in this profile with the backup. Continue?')) { e.target.value = ''; return; }
         file.text().then(text => {
-          try { Store.importJSON(text); MF.toast('Backup imported'); setTimeout(() => location.reload(), 600); }
+          try { Store.importJSON(text); Store.flush().then(() => { MF.toast('Backup imported'); setTimeout(() => location.reload(), 600); }); }
           catch (err) { MF.toast(err.message || 'Could not read that file'); }
         });
       });
-      $('#switch').addEventListener('click', () => { Store.signOut(); location.href = 'login.html'; });
-      $('#delete').addEventListener('click', () => {
-        if (!confirm('Permanently delete ' + account.name + '\'s profile and all logged data from this browser?')) return;
-        Store.deleteAccount(account.id);
+      $('#switch').addEventListener('click', async () => { await Store.signOut(); location.href = 'login.html'; });
+      $('#delete').addEventListener('click', async () => {
+        if (!confirm('Permanently delete all of your MacroFitness data (meals, weigh-ins, workouts, sick days and your plan)? This cannot be undone.')) return;
+        try { await Store.deleteData(); } catch (err) { return MF.toast('Could not delete your data: ' + err.message); }
         location.href = 'login.html';
       });
 
       load();
-    })();
+    });
   </script>
 </body>
 </html>

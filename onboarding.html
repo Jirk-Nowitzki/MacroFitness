@@ -23,12 +23,12 @@
     </div>
   </main>
 
+  <script src="js/vendor/supabase.js"></script>
   <script src="js/core.js"></script>
   <script>
-    (function () {
-      const { Store, Units, ACTIVITY, GOALS, DIETS, calcPlan, esc, $, $$, num, fmtN, Dates } = MF;
-      const account = MF.initPage('onboarding', { allowNotOnboarded: true, hideNav: true });
+    MF.initPage('onboarding', { allowNotOnboarded: true, hideNav: true }).then(function (account) {
       if (!account) return;
+      const { Store, Units, ACTIVITY, GOALS, DIETS, calcPlan, esc, $, $$, num, fmtN, Dates } = MF;
 
       const tourOnly = MF.query('tour') === '1' && Store.data().onboarded;
       const saved = Store.data().profile || {};
@@ -285,8 +285,10 @@
         });
       }
 
-      function finish() {
+      async function finish() {
+        $('#next').disabled = true;
         Store.update(d => { d.onboarded = true; });
+        await Store.flush();
         location.href = 'dashboard.html';
       }
 
@@ -313,7 +315,7 @@
       });
 
       render();
-    })();
+    });
   </script>
 </body>
 </html>

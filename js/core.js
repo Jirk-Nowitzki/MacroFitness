@@ -135,36 +135,60 @@
   function round(v, digits) { const f = Math.pow(10, digits); return Math.round(v * f) / f; }
 
   // ------------------------------------------------------------------- plan
+  // Activity levels, goals and diet splits follow the calculator.net macro
+  // calculator (https://www.calculator.net/macro-calculator.html).
   const ACTIVITY = {
-    sedentary: { factor: 1.2, label: 'Sedentary', desc: 'Desk job, little or no exercise', emoji: '🪑' },
-    light: { factor: 1.375, label: 'Lightly active', desc: 'Exercise 1–3 days a week', emoji: '🚶' },
-    moderate: { factor: 1.55, label: 'Moderately active', desc: 'Exercise 3–5 days a week', emoji: '🏃' },
-    very: { factor: 1.725, label: 'Very active', desc: 'Hard exercise 6–7 days a week', emoji: '🏋️' },
-    extra: { factor: 1.9, label: 'Extremely active', desc: 'Physical job plus daily training', emoji: '🔥' }
+    sedentary: { factor: 1.2, label: 'Sedentary', desc: 'Little or no exercise', emoji: '🪑' },
+    light: { factor: 1.375, label: 'Light', desc: 'Exercise 1–3 times a week', emoji: '🚶' },
+    moderate: { factor: 1.465, label: 'Moderate', desc: 'Exercise 4–5 times a week', emoji: '🏃' },
+    active: { factor: 1.55, label: 'Active', desc: 'Daily exercise, or intense exercise 3–4 times a week', emoji: '🚴' },
+    very: { factor: 1.725, label: 'Very active', desc: 'Intense exercise 6–7 times a week', emoji: '🏋️' },
+    extra: { factor: 1.9, label: 'Extra active', desc: 'Very intense exercise daily, or a physical job', emoji: '🔥' }
   };
   const GOALS = {
-    lose: { adjust: -500, label: 'Lose fat', desc: 'About 0.5 kg (1 lb) a week, keeping muscle', emoji: '📉' },
-    maintain: { adjust: 0, label: 'Maintain', desc: 'Stay at your weight, improve body composition', emoji: '⚖️' },
-    gain: { adjust: 300, label: 'Build muscle', desc: 'A lean surplus to gain muscle steadily', emoji: '💪' }
+    extremeLose: { adjust: -1000, label: 'Extreme weight loss', desc: '2 lb (1 kg) a week', emoji: '⏬' },
+    lose: { adjust: -500, label: 'Weight loss', desc: '1 lb (0.5 kg) a week', emoji: '📉' },
+    mildLose: { adjust: -250, label: 'Mild weight loss', desc: '0.5 lb (0.25 kg) a week', emoji: '↘️' },
+    maintain: { adjust: 0, label: 'Maintain weight', desc: 'Stay where you are', emoji: '⚖️' },
+    mildGain: { adjust: 250, label: 'Mild weight gain', desc: '0.5 lb (0.25 kg) a week', emoji: '↗️' },
+    gain: { adjust: 500, label: 'Weight gain', desc: '1 lb (0.5 kg) a week', emoji: '📈' },
+    extremeGain: { adjust: 1000, label: 'Extreme weight gain', desc: '2 lb (1 kg) a week', emoji: '⏫' }
   };
+  // Share of daily calories from protein / carbs / fat
+  const DIETS = {
+    balanced: { label: 'Balanced', protein: 0.25, carbs: 0.50, fat: 0.25 },
+    lowFat: { label: 'Low fat', protein: 0.275, carbs: 0.525, fat: 0.20 },
+    lowCarb: { label: 'Low carb', protein: 0.30, carbs: 0.40, fat: 0.30 },
+    highProtein: { label: 'High protein', protein: 0.35, carbs: 0.425, fat: 0.225 }
+  };
+  // Calories per gram used to turn those shares into grams (same as calculator.net)
+  const KCAL_PER_G = { protein: 4.1, carbs: 3.75, fat: 8.8 };
+  const MIN_CALORIES = { male: 1500, female: 1200 };
 
   /**
-   * Daily targets from the Mifflin-St Jeor equation.
-   * Protein is set per kg of a reference weight (capped at a BMI of 25 so
-   * it stays sensible at higher body weights), fat at 25% of calories,
-   * and carbs fill the rest.
+   * Daily targets: BMR from the Mifflin-St Jeor equation, times the activity
+   * factor, plus the goal adjustment. The diet type splits calories into
+   * grams of protein, carbs and fat. Returns tooLow when the result is under
+   * the safe minimum (calculator.net refuses to give a plan in that case).
    */
   function calcPlan(p) {
     const bmr = 10 * p.weightKg + 6.25 * p.heightCm - 5 * p.age + (p.sex === 'male' ? 5 : -161);
-    const tdee = bmr * ACTIVITY[p.activity].factor;
-    const floor = p.sex === 'male' ? 1500 : 1200;
-    const calories = Math.round(Math.max(tdee + GOALS[p.goal].adjust, floor) / 10) * 10;
-    const hM = p.heightCm / 100;
-    const refKg = Math.min(p.weightKg, 25 * hM * hM);
-    const protein = Math.round(refKg * (p.goal === 'lose' ? 2.2 : 1.8));
-    const fat = Math.round((calories * 0.25) / 9);
-    const carbs = Math.max(0, Math.round((calories - protein * 4 - fat * 9) / 4));
-    return { bmr: Math.round(bmr), tdee: Math.round(tdee), calories, protein, carbs, fat };
+    const activity = ACTIVITY[p.activity] || ACTIVITY.moderate;
+    const goal = GOALS[p.goal] || GOALS.maintain;
+    const diet = DIETS[p.diet] || DIETS.balanced;
+    const tdee = bmr * activity.factor;
+    const calories = Math.round(tdee + goal.adjust);
+    const minimum = MIN_CALORIES[p.sex] || 1200;
+    return {
+      bmr: Math.round(bmr),
+      tdee: Math.round(tdee),
+      calories,
+      protein: Math.round((calories * diet.protein) / KCAL_PER_G.protein),
+      carbs: Math.round((calories * diet.carbs) / KCAL_PER_G.carbs),
+      fat: Math.round((calories * diet.fat) / KCAL_PER_G.fat),
+      minimum,
+      tooLow: calories < minimum
+    };
   }
   const kcal = (p, c, f) => Math.round((+p || 0) * 4 + (+c || 0) * 4 + (+f || 0) * 9);
 
@@ -266,7 +290,7 @@
   }
 
   window.MF = {
-    Store, Dates, Units, ACTIVITY, GOALS, calcPlan, kcal, sicknessOn,
+    Store, Dates, Units, ACTIVITY, GOALS, DIETS, calcPlan, kcal, sicknessOn,
     esc, $, $$, num, fmtN, signed, round, toast, initPage, footerHTML, query, macroBar, dayTotals, sortedWeights
   };
 })();

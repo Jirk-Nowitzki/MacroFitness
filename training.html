@@ -1,0 +1,373 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <title>Training · MacroFitness</title>
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <main>
+    <div class="container">
+      <div class="page-head">
+        <div>
+          <h1>Training</h1>
+          <p>Build routines, plan your weekly split, and log weight and reps.</p>
+        </div>
+      </div>
+
+      <div class="tabs" role="tablist">
+        <button data-tab="log" role="tab">Log workout</button>
+        <button data-tab="routines" role="tab">Routines</button>
+        <button data-tab="schedule" role="tab">Weekly split</button>
+        <button data-tab="history" role="tab">History &amp; bests</button>
+      </div>
+
+      <section id="tab-log" hidden></section>
+      <section id="tab-routines" hidden></section>
+      <section id="tab-schedule" hidden></section>
+      <section id="tab-history" hidden></section>
+    </div>
+  </main>
+
+  <script src="js/core.js"></script>
+  <script>
+    (function () {
+      if (!MF.initPage('training')) return;
+      const { Store, Dates, Units, esc, $, $$, num, fmtN, sicknessOn } = MF;
+      const DAYS = [[1, 'Monday'], [2, 'Tuesday'], [3, 'Wednesday'], [4, 'Thursday'], [5, 'Friday'], [6, 'Saturday'], [0, 'Sunday']];
+      const TEMPLATES = {
+        'Push / Pull / Legs': [
+          ['Push', [['Bench press', 4, '6-8'], ['Overhead press', 3, '8-10'], ['Incline dumbbell press', 3, '8-12'], ['Lateral raise', 3, '12-15'], ['Triceps pushdown', 3, '10-12']]],
+          ['Pull', [['Deadlift', 3, '5'], ['Pull-up', 3, '6-10'], ['Barbell row', 3, '8-10'], ['Face pull', 3, '12-15'], ['Biceps curl', 3, '10-12']]],
+          ['Legs', [['Back squat', 4, '6-8'], ['Romanian deadlift', 3, '8-10'], ['Leg press', 3, '10-12'], ['Leg curl', 3, '10-12'], ['Calf raise', 4, '12-15']]]
+        ],
+        'Upper / Lower': [
+          ['Upper', [['Bench press', 4, '6-8'], ['Barbell row', 4, '6-8'], ['Overhead press', 3, '8-10'], ['Lat pulldown', 3, '10-12'], ['Biceps curl', 2, '10-12'], ['Triceps extension', 2, '10-12']]],
+          ['Lower', [['Back squat', 4, '6-8'], ['Romanian deadlift', 3, '8-10'], ['Walking lunge', 3, '10'], ['Leg curl', 3, '10-12'], ['Calf raise', 4, '12-15']]]
+        ],
+        'Full body': [
+          ['Full body', [['Back squat', 3, '5-8'], ['Bench press', 3, '5-8'], ['Barbell row', 3, '8-10'], ['Overhead press', 2, '8-10'], ['Plank', 3, '45s']]]
+        ]
+      };
+      const SPLITS = {
+        'Push / Pull / Legs': { 1: 'Push', 2: 'Pull', 3: 'Legs', 4: 'Push', 5: 'Pull', 6: 'Legs' },
+        'Upper / Lower': { 1: 'Upper', 2: 'Lower', 4: 'Upper', 5: 'Lower' },
+        'Full body': { 1: 'Full body', 3: 'Full body', 5: 'Full body' }
+      };
+
+      let tab = ['log', 'routines', 'schedule', 'history'].includes(MF.query('tab')) ? MF.query('tab') : 'log';
+      let logDate = Dates.isValid(MF.query('date')) ? MF.query('date') : Dates.today();
+      let logRoutine = MF.query('routine') || null;
+      let draft = null;     // workout being logged
+      let editing = null;   // routine being edited
+
+      // ================================================================ tabs
+      function showTab(t) {
+        tab = t;
+        $$('.tabs button').forEach(b => { b.classList.toggle('active', b.dataset.tab === t); b.setAttribute('aria-selected', b.dataset.tab === t); });
+        $$('section[id^="tab-"]').forEach(s => { s.hidden = s.id !== 'tab-' + t; });
+        ({ log: renderLog, routines: renderRoutines, schedule: renderSchedule, history: renderHistory })[t]();
+      }
+      $('.tabs').addEventListener('click', e => { const b = e.target.closest('[data-tab]'); if (b) { if (b.dataset.tab === 'log') draft = null; showTab(b.dataset.tab); } });
+
+      // ============================================================ log tab
+      function lastSession(d, routineId, beforeDate) {
+        return d.sessions.filter(s => s.routineId === routineId && s.date < beforeDate).sort((a, b) => b.date.localeCompare(a.date))[0];
+      }
+      function lastForExercise(d, name, beforeDate) {
+        const s = d.sessions.filter(x => x.date < beforeDate && x.exercises.some(e => e.name.toLowerCase() === name.toLowerCase()))
+          .sort((a, b) => b.date.localeCompare(a.date))[0];
+        return s ? { date: s.date, ex: s.exercises.find(e => e.name.toLowerCase() === name.toLowerCase()) } : null;
+      }
+
+      function buildDraft(d) {
+        const u = d.profile.units;
+        const routine = d.routines.find(r => r.id === logRoutine);
+        const existing = d.sessions.find(s => s.date === logDate && s.routineId === logRoutine);
+        if (existing) {
+          return {
+            id: existing.id, notes: existing.notes || '',
+            exercises: existing.exercises.map(e => ({ name: e.name, target: e.target || '', sets: e.sets.map(s => ({ w: Units.liftDisplay(s.kg, u), reps: s.reps })) }))
+          };
+        }
+        if (!routine) return { id: null, notes: '', exercises: [] };
+        return {
+          id: null, notes: '',
+          exercises: routine.exercises.map(e => {
+            const last = lastForExercise(d, e.name, logDate);
+            const n = Math.max(1, +e.sets || 1);
+            const sets = [];
+            for (let i = 0; i < n; i++) {
+              const ls = last && last.ex.sets[Math.min(i, last.ex.sets.length - 1)];
+              sets.push({ w: ls ? Units.liftDisplay(ls.kg, u) : '', reps: ls ? ls.reps : (parseInt(e.reps, 10) || '') });
+            }
+            return { name: e.name, target: e.sets + ' × ' + e.reps, sets };
+          })
+        };
+      }
+
+      function renderLog() {
+        const d = Store.data();
+        const u = d.profile.units, wl = Units.wLabel(u);
+        const el = $('#tab-log');
+        if (!d.routines.length) {
+          el.innerHTML = '<div class="card"><p class="empty">You don\'t have any routines yet.<br><br><button class="btn btn-primary" data-go="routines">Build your first routine</button></p></div>';
+          return;
+        }
+        if (!logRoutine || !d.routines.some(r => r.id === logRoutine)) {
+          const scheduled = d.schedule[Dates.parse(logDate).getDay()];
+          const doneToday = d.sessions.find(s => s.date === logDate);
+          logRoutine = (doneToday && doneToday.routineId) || scheduled || d.routines[0].id;
+          if (!d.routines.some(r => r.id === logRoutine)) logRoutine = d.routines[0].id;
+        }
+        if (!draft) draft = buildDraft(d);
+        const scheduledId = d.schedule[Dates.parse(logDate).getDay()];
+        const ill = sicknessOn(d, logDate)[0];
+        const prevSession = lastSession(d, logRoutine, logDate);
+
+        el.innerHTML =
+          (ill ? '<div class="banner ' + ill.severity + '"><span class="icon">' + (ill.severity === 'severe' ? '🤒' : '🤧') + '</span><div>You logged a <strong>' + ill.severity + ' sickness</strong> for this day. ' +
+            (ill.severity === 'severe' ? 'Consider resting instead.' : 'Go lighter than usual.') + '</div></div>' : '') +
+          '<div class="card" style="margin-bottom:1.25rem"><div class="form-row">' +
+          '<div class="field" style="margin:0"><label for="ldate">Date</label><input type="date" id="ldate" value="' + logDate + '"></div>' +
+          '<div class="field" style="margin:0;grid-column:span 2"><label for="lroutine">Routine</label><select id="lroutine">' +
+          d.routines.map(r => '<option value="' + esc(r.id) + '"' + (r.id === logRoutine ? ' selected' : '') + '>' + esc(r.name) + (r.id === scheduledId ? ' (scheduled)' : '') + '</option>').join('') +
+          '</select></div></div>' +
+          '<p class="muted small" style="margin-top:.75rem">' + (draft.id ? '✏️ Editing the session you already logged for this day.' :
+            prevSession ? '↻ Filled in from your last ' + esc(prevSession.routineName) + ' on ' + Dates.fmt(prevSession.date) + '. Change only what\'s different.' :
+              'First time logging this routine. Enter your weights and reps.') + '</p></div>' +
+          '<div id="ex-list">' + draft.exercises.map((ex, i) => {
+            const last = lastForExercise(d, ex.name, logDate);
+            return '<div class="ex-block" data-ex="' + i + '"><div class="ex-head"><strong>' + esc(ex.name) + '</strong>' +
+              (ex.target ? '<span class="muted small">Target ' + esc(ex.target) + '</span>' : '') +
+              '<button class="btn btn-icon" data-rmex="' + i + '" aria-label="Remove ' + esc(ex.name) + '">✕</button></div>' +
+              (last ? '<p class="muted small" style="margin:-.3rem 0 .6rem">Last time (' + Dates.fmt(last.date, { month: 'short', day: 'numeric' }) + '): ' +
+                last.ex.sets.map(s => fmtN(Units.liftDisplay(s.kg, u), 1) + '×' + s.reps).join(', ') + '</p>' : '') +
+              '<div class="set-row set-head"><span class="n">Set</span><span>Weight (' + wl + ')</span><span>Reps</span><span></span></div>' +
+              ex.sets.map((s, j) => '<div class="set-row"><span class="n">' + (j + 1) + '</span>' +
+                '<input type="number" inputmode="decimal" step="0.5" min="0" data-w="' + i + ',' + j + '" value="' + esc(s.w) + '" aria-label="' + esc(ex.name) + ' set ' + (j + 1) + ' weight">' +
+                '<input type="number" inputmode="numeric" min="0" data-r="' + i + ',' + j + '" value="' + esc(s.reps) + '" aria-label="' + esc(ex.name) + ' set ' + (j + 1) + ' reps">' +
+                '<button class="btn btn-icon" data-rmset="' + i + ',' + j + '" aria-label="Remove set">✕</button></div>').join('') +
+              '<button class="btn btn-sm btn-ghost" data-addset="' + i + '">+ Add set</button></div>';
+          }).join('') + '</div>' +
+          '<div class="card" style="margin-top:1rem"><div class="row" style="align-items:flex-end">' +
+          '<div style="flex:1;min-width:200px"><label for="newex">Add an exercise to this workout</label><input id="newex" placeholder="e.g. Cable fly" maxlength="60"></div>' +
+          '<button class="btn" id="addex">Add exercise</button></div>' +
+          '<div class="field" style="margin-top:1rem"><label for="notes">Notes</label><textarea id="notes" maxlength="500" placeholder="How did it feel?">' + esc(draft.notes) + '</textarea></div>' +
+          '<div class="row"><button class="btn btn-primary" id="save">' + (draft.id ? 'Update workout' : 'Save workout') + '</button>' +
+          (draft.id ? '<button class="btn btn-danger" id="delsession">Delete</button>' : '') + '</div></div>';
+      }
+
+      $('#tab-log').addEventListener('input', e => {
+        const t = e.target;
+        if (t.dataset.w) { const [i, j] = t.dataset.w.split(',').map(Number); draft.exercises[i].sets[j].w = t.value; }
+        if (t.dataset.r) { const [i, j] = t.dataset.r.split(',').map(Number); draft.exercises[i].sets[j].reps = t.value; }
+        if (t.id === 'notes') draft.notes = t.value;
+      });
+      $('#tab-log').addEventListener('change', e => {
+        if (e.target.id === 'ldate' && Dates.isValid(e.target.value)) { logDate = e.target.value; logRoutine = null; draft = null; renderLog(); }
+        if (e.target.id === 'lroutine') { logRoutine = e.target.value; draft = null; renderLog(); }
+      });
+      $('#tab-log').addEventListener('click', e => {
+        const t = e.target.closest('button');
+        if (!t) return;
+        if (t.dataset.go) return showTab(t.dataset.go);
+        if (t.dataset.addset) {
+          const ex = draft.exercises[+t.dataset.addset];
+          const last = ex.sets[ex.sets.length - 1] || { w: '', reps: '' };
+          ex.sets.push({ w: last.w, reps: last.reps });
+          renderLog();
+          const inputs = $$('[data-ex="' + t.dataset.addset + '"] input[data-w]');
+          inputs[inputs.length - 1].focus();
+        }
+        if (t.dataset.rmset) { const [i, j] = t.dataset.rmset.split(',').map(Number); draft.exercises[i].sets.splice(j, 1); renderLog(); }
+        if (t.dataset.rmex) { draft.exercises.splice(+t.dataset.rmex, 1); renderLog(); }
+        if (t.id === 'addex') {
+          const name = $('#newex').value.trim();
+          if (!name) return;
+          const d = Store.data();
+          const last = lastForExercise(d, name, logDate);
+          draft.exercises.push({ name, target: '', sets: last ? last.ex.sets.map(s => ({ w: Units.liftDisplay(s.kg, d.profile.units), reps: s.reps })) : [{ w: '', reps: '' }] });
+          renderLog();
+        }
+        if (t.id === 'save') saveSession();
+        if (t.id === 'delsession' && confirm('Delete this workout?')) {
+          Store.update(d => { d.sessions = d.sessions.filter(s => s.id !== draft.id); });
+          draft = null; MF.toast('Workout deleted'); renderLog();
+        }
+      });
+
+      function saveSession() {
+        const d = Store.data();
+        const u = d.profile.units;
+        const routine = d.routines.find(r => r.id === logRoutine);
+        const exercises = draft.exercises.map(ex => ({
+          name: ex.name, target: ex.target,
+          sets: ex.sets.filter(s => num(s.reps) > 0).map(s => ({ kg: s.w === '' ? 0 : Units.toKg(num(s.w), u), reps: Math.round(num(s.reps)) }))
+        })).filter(ex => ex.sets.length);
+        if (!exercises.length) return MF.toast('Enter reps for at least one set');
+        Store.update(data => {
+          const session = { id: draft.id || Store.uid(), date: logDate, routineId: logRoutine, routineName: routine ? routine.name : 'Workout', exercises, notes: draft.notes.trim() };
+          data.sessions = data.sessions.filter(s => s.id !== session.id);
+          data.sessions.push(session);
+          draft.id = session.id;
+        });
+        MF.toast('Workout saved 💪');
+        draft = null;
+        renderLog();
+      }
+
+      // ======================================================= routines tab
+      function renderRoutines() {
+        const d = Store.data();
+        const el = $('#tab-routines');
+        if (editing) {
+          el.innerHTML = '<div class="card" style="max-width:720px"><h2>' + (editing.id ? 'Edit routine' : 'New routine') + '</h2>' +
+            '<div class="field"><label for="rname">Routine name</label><input id="rname" maxlength="40" placeholder="e.g. Push day" value="' + esc(editing.name) + '"></div>' +
+            '<div class="routine-ex-row set-head"><span>Exercise</span><span>Sets</span><span>Reps</span><span></span></div>' +
+            editing.exercises.map((ex, i) =>
+              '<div class="routine-ex-row"><input data-rf="name" data-i="' + i + '" maxlength="60" placeholder="Exercise" value="' + esc(ex.name) + '" aria-label="Exercise ' + (i + 1) + ' name">' +
+              '<input data-rf="sets" data-i="' + i + '" type="number" min="1" max="20" value="' + esc(ex.sets) + '" aria-label="Sets">' +
+              '<input data-rf="reps" data-i="' + i + '" maxlength="10" placeholder="8-10" value="' + esc(ex.reps) + '" aria-label="Reps">' +
+              '<button class="btn btn-icon" data-rmrex="' + i + '" aria-label="Remove exercise">✕</button></div>').join('') +
+            '<button class="btn btn-sm btn-ghost" id="addrex">+ Add exercise</button>' +
+            '<div class="row" style="margin-top:1.25rem"><button class="btn btn-primary" id="saveroutine">Save routine</button><button class="btn" id="cancelroutine">Cancel</button></div></div>';
+          return;
+        }
+        el.innerHTML =
+          '<div class="row between" style="margin-bottom:1rem"><p class="muted">Create a routine for each type of workout in your split.</p>' +
+          '<button class="btn btn-primary" id="newroutine">+ New routine</button></div>' +
+          (d.routines.length ? '<div class="grid grid-3">' + d.routines.map(r =>
+            '<div class="card"><h2>' + esc(r.name) + '<span class="spacer"></span><button class="btn btn-sm" data-edit="' + esc(r.id) + '">Edit</button></h2>' +
+            '<ul class="list">' + r.exercises.map(e => '<li><span class="grow">' + esc(e.name) + '</span><span class="muted small">' + esc(e.sets) + ' × ' + esc(e.reps) + '</span></li>').join('') + '</ul>' +
+            '<div class="row" style="margin-top:1rem"><button class="btn btn-sm btn-primary" data-start="' + esc(r.id) + '">Log this today</button><button class="btn btn-sm btn-danger" data-delr="' + esc(r.id) + '">Delete</button></div></div>'
+          ).join('') + '</div>' : '') +
+          '<div class="card" style="margin-top:1.25rem"><h2>' + (d.routines.length ? 'Add a ready-made split' : 'Start fast with a ready-made split') + '</h2>' +
+          '<p class="muted small" style="margin-bottom:1rem">Adds the routines and fills in your weekly split. You can edit everything afterwards.</p>' +
+          '<div class="row">' + Object.keys(TEMPLATES).map(k => '<button class="btn" data-template="' + esc(k) + '">' + esc(k) + '</button>').join('') + '</div></div>';
+      }
+
+      $('#tab-routines').addEventListener('input', e => {
+        const t = e.target;
+        if (t.id === 'rname') editing.name = t.value;
+        if (t.dataset.rf) editing.exercises[+t.dataset.i][t.dataset.rf] = t.value;
+      });
+      $('#tab-routines').addEventListener('click', e => {
+        const t = e.target.closest('button');
+        if (!t) return;
+        const d = Store.data();
+        if (t.id === 'newroutine') { editing = { id: null, name: '', exercises: [{ name: '', sets: 3, reps: '8-12' }] }; renderRoutines(); $('#rname').focus(); }
+        if (t.dataset.edit) { const r = d.routines.find(x => x.id === t.dataset.edit); editing = JSON.parse(JSON.stringify(r)); renderRoutines(); }
+        if (t.id === 'addrex') { editing.exercises.push({ name: '', sets: 3, reps: '8-12' }); renderRoutines(); const ins = $$('[data-rf="name"]'); ins[ins.length - 1].focus(); }
+        if (t.dataset.rmrex) { editing.exercises.splice(+t.dataset.rmrex, 1); renderRoutines(); }
+        if (t.id === 'cancelroutine') { editing = null; renderRoutines(); }
+        if (t.id === 'saveroutine') {
+          const name = editing.name.trim();
+          const exercises = editing.exercises.filter(x => x.name.trim()).map(x => ({ id: x.id || Store.uid(), name: x.name.trim(), sets: Math.max(1, parseInt(x.sets, 10) || 1), reps: String(x.reps || '').trim() || '10' }));
+          if (!name) return MF.toast('Give the routine a name');
+          if (!exercises.length) return MF.toast('Add at least one exercise');
+          Store.update(data => {
+            const r = { id: editing.id || Store.uid(), name, exercises };
+            const i = data.routines.findIndex(x => x.id === r.id);
+            if (i >= 0) data.routines[i] = r; else data.routines.push(r);
+            data.sessions.forEach(s => { if (s.routineId === r.id) s.routineName = r.name; });
+          });
+          editing = null; MF.toast('Routine saved'); renderRoutines();
+        }
+        if (t.dataset.delr && confirm('Delete this routine? Logged workouts are kept.')) {
+          Store.update(data => {
+            data.routines = data.routines.filter(r => r.id !== t.dataset.delr);
+            Object.keys(data.schedule).forEach(k => { if (data.schedule[k] === t.dataset.delr) delete data.schedule[k]; });
+          });
+          renderRoutines();
+        }
+        if (t.dataset.start) { logDate = Dates.today(); logRoutine = t.dataset.start; draft = null; showTab('log'); }
+        if (t.dataset.template) {
+          const key = t.dataset.template;
+          Store.update(data => {
+            const byName = {};
+            TEMPLATES[key].forEach(([name, exs]) => {
+              let r = data.routines.find(x => x.name === name);
+              if (!r) {
+                r = { id: Store.uid(), name, exercises: exs.map(([n, s, reps]) => ({ id: Store.uid(), name: n, sets: s, reps })) };
+                data.routines.push(r);
+              }
+              byName[name] = r.id;
+            });
+            data.schedule = {};
+            Object.entries(SPLITS[key]).forEach(([day, name]) => { data.schedule[day] = byName[name]; });
+          });
+          MF.toast(key + ' added to your routines and split');
+          renderRoutines();
+        }
+      });
+
+      // ======================================================= schedule tab
+      function renderSchedule() {
+        const d = Store.data();
+        const todayDow = new Date().getDay();
+        $('#tab-schedule').innerHTML = '<div class="card" style="max-width:620px"><h2>Your weekly split</h2>' +
+          '<p class="muted small" style="margin-bottom:1rem">Pick a routine or rest for each day. The scheduled workout opens automatically when you log.</p>' +
+          (d.routines.length ? '' : '<div class="banner info"><span class="icon">💡</span><div>Create routines first, then assign them here. <button class="btn btn-sm" data-go="routines">Go to routines</button></div></div>') +
+          DAYS.map(([dow, name]) => '<div class="sched-row' + (dow === todayDow ? ' today' : '') + '"><strong>' + name + '</strong>' +
+            '<select data-dow="' + dow + '" aria-label="' + name + '"><option value="">Rest day</option>' +
+            d.routines.map(r => '<option value="' + esc(r.id) + '"' + (d.schedule[dow] === r.id ? ' selected' : '') + '>' + esc(r.name) + '</option>').join('') +
+            '</select></div>').join('') +
+          '<p class="muted small" style="margin-top:1rem">' + Object.values(d.schedule).filter(Boolean).length + ' training days per week. Changes save automatically.</p></div>';
+      }
+      $('#tab-schedule').addEventListener('change', e => {
+        const s = e.target.closest('[data-dow]');
+        if (!s) return;
+        Store.update(d => { if (s.value) d.schedule[s.dataset.dow] = s.value; else delete d.schedule[s.dataset.dow]; });
+        MF.toast('Split updated');
+        renderSchedule();
+      });
+      $('#tab-schedule').addEventListener('click', e => { const b = e.target.closest('[data-go]'); if (b) showTab(b.dataset.go); });
+
+      // ======================================================== history tab
+      function renderHistory() {
+        const d = Store.data();
+        const u = d.profile.units, wl = Units.wLabel(u);
+        const sessions = d.sessions.slice().sort((a, b) => b.date.localeCompare(a.date));
+        const bests = {};
+        d.sessions.forEach(s => s.exercises.forEach(e => e.sets.forEach(set => {
+          const k = e.name.toLowerCase();
+          const e1rm = set.kg * (1 + set.reps / 30);
+          const b = bests[k] || (bests[k] = { name: e.name, kg: -1, reps: 0, date: s.date, e1rm: 0 });
+          if (set.kg > b.kg || (set.kg === b.kg && set.reps > b.reps)) Object.assign(b, { kg: set.kg, reps: set.reps, date: s.date });
+          b.e1rm = Math.max(b.e1rm, e1rm);
+        })));
+        const bestList = Object.values(bests).sort((a, b) => a.name.localeCompare(b.name));
+        $('#tab-history').innerHTML = '<div class="grid grid-2"><div class="card"><h2>Workout history</h2>' +
+          (sessions.length ? sessions.map(s => {
+            const sets = s.exercises.reduce((n, e) => n + e.sets.length, 0);
+            const vol = s.exercises.reduce((n, e) => n + e.sets.reduce((m, x) => m + x.kg * x.reps, 0), 0);
+            return '<details class="session" style="border-bottom:1px solid var(--border);padding:.75rem 0"><summary class="row between"><span><strong>' + esc(s.routineName) + '</strong><br><span class="muted small">' +
+              esc(Dates.fmt(s.date, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })) + ' · ' + sets + ' sets' + (vol ? ' · ' + fmtN(Units.toDisplay(vol, u)) + ' ' + wl + ' volume' : '') + '</span></span><span class="muted">▾</span></summary>' +
+              '<div style="margin-top:.75rem">' + s.exercises.map(e => '<p class="small"><strong>' + esc(e.name) + ':</strong> <span class="muted">' + e.sets.map(x => fmtN(Units.liftDisplay(x.kg, u), 1) + ' ' + wl + ' × ' + x.reps).join(', ') + '</span></p>').join('') +
+              (s.notes ? '<p class="small muted" style="margin-top:.4rem">📝 ' + esc(s.notes) + '</p>' : '') +
+              '<div class="row" style="margin-top:.6rem"><button class="btn btn-sm" data-editsession="' + esc(s.id) + '">Edit</button></div></div></details>';
+          }).join('') : '<p class="empty">No workouts logged yet.</p>') + '</div>' +
+          '<div class="card"><h2>Personal bests</h2>' + (bestList.length
+            ? '<div class="table-wrap"><table><thead><tr><th>Exercise</th><th class="num">Heaviest set</th><th class="num">Est. 1RM</th></tr></thead><tbody>' +
+              bestList.map(b => '<tr><td>' + esc(b.name) + '<br><span class="muted small">' + esc(Dates.fmt(b.date, { month: 'short', day: 'numeric', year: 'numeric' })) + '</span></td>' +
+                '<td class="num">' + fmtN(Units.liftDisplay(b.kg, u), 1) + ' ' + wl + ' × ' + b.reps + '</td><td class="num">' + (b.kg ? fmtN(Units.liftDisplay(b.e1rm, u), 1) + ' ' + wl : '–') + '</td></tr>').join('') +
+              '</tbody></table></div><p class="muted small" style="margin-top:.75rem">Est. 1RM uses the Epley formula: weight × (1 + reps ÷ 30).</p>'
+            : '<p class="empty">Your best lifts will show up here.</p>') + '</div></div>';
+      }
+      $('#tab-history').addEventListener('click', e => {
+        const b = e.target.closest('[data-editsession]');
+        if (!b) return;
+        const s = Store.data().sessions.find(x => x.id === b.dataset.editsession);
+        logDate = s.date; logRoutine = s.routineId; draft = null;
+        showTab('log');
+        window.scrollTo(0, 0);
+      });
+
+      showTab(tab);
+    })();
+  </script>
+</body>
+</html>

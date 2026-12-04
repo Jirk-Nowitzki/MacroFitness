@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <title>Sign in · MacroFitness</title>
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <header class="app-header">
+    <div class="container bar"><a class="logo" href="index.html">Macro<span>Fitness</span></a></div>
+  </header>
+
+  <main>
+    <div class="container auth">
+      <div class="card">
+        <h1>Welcome to MacroFitness</h1>
+        <p class="muted" style="margin-bottom:1.5rem">Create your profile to get a personal plan in about two minutes.</p>
+
+        <form id="create">
+          <div class="field">
+            <label for="name">Your name</label>
+            <input id="name" autocomplete="name" required maxlength="60" placeholder="e.g. Alex Morgan">
+          </div>
+          <div class="field">
+            <label for="email">Email <span class="muted">(optional)</span></label>
+            <input id="email" type="email" autocomplete="email" maxlength="120" placeholder="you@example.com">
+          </div>
+          <button class="btn btn-primary btn-block" type="submit">Create profile &amp; get started</button>
+        </form>
+
+        <div id="existing" hidden>
+          <div class="divider">or continue as</div>
+          <div id="profiles"></div>
+        </div>
+
+        <p class="muted small" style="margin-top:1.5rem">Your data is saved privately in this browser on this device. You can export a backup from Settings at any time.</p>
+      </div>
+    </div>
+  </main>
+
+  <script src="js/core.js"></script>
+  <script>
+    (function () {
+      const { Store, $, esc } = MF;
+      document.body.insertAdjacentHTML('beforeend', MF.footerHTML());
+
+      function go() {
+        location.href = Store.data().onboarded ? 'dashboard.html' : 'onboarding.html';
+      }
+
+      $('#create').addEventListener('submit', e => {
+        e.preventDefault();
+        const name = $('#name').value.trim();
+        if (!name) return;
+        Store.createAccount(name, $('#email').value);
+        go();
+      });
+
+      const accounts = Store.accounts();
+      if (accounts.length) {
+        $('#existing').hidden = false;
+        $('#profiles').innerHTML = accounts.map(a =>
+          '<button class="profile-btn" data-id="' + esc(a.id) + '">' +
+          '<span class="avatar" aria-hidden="true">' + esc(a.name.split(/\s+/).map(s => s[0]).join('').slice(0, 2).toUpperCase()) + '</span>' +
+          '<span class="grow"><strong>' + esc(a.name) + '</strong><br><span class="muted small">' + esc(a.email || 'Local profile') + '</span></span>' +
+          '<span class="muted">→</span></button>').join('');
+        $('#profiles').addEventListener('click', e => {
+          const btn = e.target.closest('[data-id]');
+          if (!btn) return;
+          Store.signIn(btn.dataset.id);
+          go();
+        });
+      }
+    })();
+  </script>
+</body>
+</html>

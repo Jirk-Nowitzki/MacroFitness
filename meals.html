@@ -45,12 +45,13 @@
                 </div>
               </div>
               <div class="form-row">
+                <div class="field"><label for="calories">Calories</label><div class="input-unit"><input id="calories" type="number" inputmode="numeric" min="0" step="1" placeholder="0"><span>kcal</span></div></div>
                 <div class="field"><label for="protein">Protein</label><div class="input-unit"><input id="protein" type="number" inputmode="decimal" min="0" step="0.1" placeholder="0"><span>g</span></div></div>
                 <div class="field"><label for="carbs">Carbs</label><div class="input-unit"><input id="carbs" type="number" inputmode="decimal" min="0" step="0.1" placeholder="0"><span>g</span></div></div>
                 <div class="field"><label for="fat">Fat</label><div class="input-unit"><input id="fat" type="number" inputmode="decimal" min="0" step="0.1" placeholder="0"><span>g</span></div></div>
               </div>
               <div class="row between">
-                <span class="muted">≈ <strong id="kcal" style="color:var(--text)">0</strong> kcal</span>
+                <span class="muted small" id="kcal-hint">Type calories from the label, or leave blank to work them out from the macros.</span>
                 <button class="btn btn-primary" type="submit">Add to log</button>
               </div>
             </form>
@@ -91,7 +92,9 @@
       const h = new Date().getHours();
       $('#type').value = h < 11 ? 'breakfast' : h < 15 ? 'lunch' : h < 20 ? 'dinner' : 'snack';
 
-      function updateKcal() { $('#kcal').textContent = kcal($('#protein').value, $('#carbs').value, $('#fat').value); }
+      // Calories are whatever the user types. When the box is empty, its placeholder
+      // shows the value that will be used instead (worked out from the macros).
+      function updateKcal() { $('#calories').placeholder = kcal($('#protein').value, $('#carbs').value, $('#fat').value); }
       ['protein', 'carbs', 'fat'].forEach(id => $('#' + id).addEventListener('input', updateKcal));
 
       function recentFoods(d) {
@@ -106,14 +109,14 @@
       // Autofill macros when a known food name is typed
       $('#name').addEventListener('change', () => {
         const match = recentFoods(Store.data()).find(m => m.name.toLowerCase() === $('#name').value.trim().toLowerCase());
-        if (match && !$('#protein').value && !$('#carbs').value && !$('#fat').value) {
-          $('#protein').value = match.protein; $('#carbs').value = match.carbs; $('#fat').value = match.fat; updateKcal();
+        if (match && !$('#calories').value && !$('#protein').value && !$('#carbs').value && !$('#fat').value) {
+          $('#calories').value = match.calories; $('#protein').value = match.protein; $('#carbs').value = match.carbs; $('#fat').value = match.fat; updateKcal();
         }
       });
 
       function addMeal(m) {
         Store.update(d => {
-          d.meals.push({ id: Store.uid(), date, type: m.type, name: m.name, protein: m.protein, carbs: m.carbs, fat: m.fat, calories: kcal(m.protein, m.carbs, m.fat) });
+          d.meals.push({ id: Store.uid(), date, type: m.type, name: m.name, protein: m.protein, carbs: m.carbs, fat: m.fat, calories: m.calories != null ? Math.round(m.calories) : kcal(m.protein, m.carbs, m.fat) });
         });
       }
 
@@ -156,7 +159,7 @@
         $('#recent').innerHTML = recent.length
           ? recent.map((m, i) => '<button class="chip" data-recent="' + i + '">' + esc(m.name) + '<span class="muted">' + fmtN(m.calories) + '</span></button>').join('')
           : '<p class="muted small">Foods you log will appear here for one-tap adding.</p>';
-        $('#recent').dataset.items = JSON.stringify(recent.map(m => ({ name: m.name, protein: m.protein, carbs: m.carbs, fat: m.fat })));
+        $('#recent').dataset.items = JSON.stringify(recent.map(m => ({ name: m.name, calories: m.calories, protein: m.protein, carbs: m.carbs, fat: m.fat })));
         $('#food-names').innerHTML = recentFoods(d).map(m => '<option value="' + esc(m.name) + '">').join('');
         $('#copy').disabled = !d.meals.some(m => m.date === Dates.addDays(date, -1));
       }
@@ -165,9 +168,12 @@
         e.preventDefault();
         const name = $('#name').value.trim();
         const p = num($('#protein').value), c = num($('#carbs').value), f = num($('#fat').value);
+        const typed = $('#calories').value.trim();
+        const cal = typed === '' ? null : num(typed);
         if (!name) return;
-        if (p < 0 || c < 0 || f < 0) return MF.toast('Macros cannot be negative');
-        addMeal({ type: $('#type').value, name, protein: p, carbs: c, fat: f });
+        if (p < 0 || c < 0 || f < 0 || (cal != null && cal < 0)) return MF.toast('Values cannot be negative');
+        if (cal == null && !p && !c && !f) return MF.toast('Enter the calories, or the protein, carbs and fat');
+        addMeal({ type: $('#type').value, name, calories: cal, protein: p, carbs: c, fat: f });
         $('#add').reset(); updateKcal();
         MF.toast('Added ' + name);
         render();

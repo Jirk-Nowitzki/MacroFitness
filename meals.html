@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <title>Meals · MacroFitness</title>
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <main>
+    <div class="container">
+      <div class="page-head">
+        <div>
+          <h1>Meals &amp; snacks</h1>
+          <p>Log what you eat and see your protein, carbs and fat add up.</p>
+        </div>
+        <div class="row">
+          <button class="btn btn-sm" id="prev" aria-label="Previous day">←</button>
+          <input type="date" id="date" style="width:auto">
+          <button class="btn btn-sm" id="next" aria-label="Next day">→</button>
+          <button class="btn btn-sm" id="today">Today</button>
+        </div>
+      </div>
+
+      <div class="grid grid-2">
+        <div class="stack">
+          <section class="card">
+            <h2>Add food</h2>
+            <form id="add">
+              <div class="form-row">
+                <div class="field">
+                  <label for="type">Meal</label>
+                  <select id="type">
+                    <option value="breakfast">Breakfast</option>
+                    <option value="lunch">Lunch</option>
+                    <option value="dinner">Dinner</option>
+                    <option value="snack">Snack</option>
+                  </select>
+                </div>
+                <div class="field" style="grid-column:span 2">
+                  <label for="name">Food</label>
+                  <input id="name" required maxlength="80" placeholder="e.g. Chicken &amp; rice" list="food-names" autocomplete="off">
+                  <datalist id="food-names"></datalist>
+                </div>
+              </div>
+              <div class="form-row">
+                <div class="field"><label for="protein">Protein</label><div class="input-unit"><input id="protein" type="number" inputmode="decimal" min="0" step="0.1" placeholder="0"><span>g</span></div></div>
+                <div class="field"><label for="carbs">Carbs</label><div class="input-unit"><input id="carbs" type="number" inputmode="decimal" min="0" step="0.1" placeholder="0"><span>g</span></div></div>
+                <div class="field"><label for="fat">Fat</label><div class="input-unit"><input id="fat" type="number" inputmode="decimal" min="0" step="0.1" placeholder="0"><span>g</span></div></div>
+              </div>
+              <div class="row between">
+                <span class="muted">≈ <strong id="kcal" style="color:var(--text)">0</strong> kcal</span>
+                <button class="btn btn-primary" type="submit">Add to log</button>
+              </div>
+            </form>
+          </section>
+
+          <section class="card" id="recent-card">
+            <h2>Quick add <span class="spacer"></span><button class="btn btn-sm" id="copy">Copy previous day</button></h2>
+            <p class="muted small" style="margin-bottom:.75rem">Tap a recent food to add it to the selected meal.</p>
+            <div class="chips" id="recent"></div>
+          </section>
+        </div>
+
+        <div class="stack">
+          <section class="card">
+            <h2 id="totals-title">Totals</h2>
+            <div id="totals"></div>
+          </section>
+          <section class="card">
+            <h2>Food log</h2>
+            <div id="log"></div>
+          </section>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <script src="js/core.js"></script>
+  <script>
+    (function () {
+      if (!MF.initPage('meals')) return;
+      const { Store, Dates, esc, $, num, kcal, fmtN, macroBar, dayTotals } = MF;
+      const TYPES = { breakfast: 'Breakfast', lunch: 'Lunch', dinner: 'Dinner', snack: 'Snacks' };
+
+      let date = Dates.isValid(MF.query('date')) ? MF.query('date') : Dates.today();
+
+      // Default meal type by time of day
+      const h = new Date().getHours();
+      $('#type').value = h < 11 ? 'breakfast' : h < 15 ? 'lunch' : h < 20 ? 'dinner' : 'snack';
+
+      function updateKcal() { $('#kcal').textContent = kcal($('#protein').value, $('#carbs').value, $('#fat').value); }
+      ['protein', 'carbs', 'fat'].forEach(id => $('#' + id).addEventListener('input', updateKcal));
+
+      function recentFoods(d) {
+        const seen = new Map();
+        d.meals.slice().reverse().forEach(m => {
+          const key = m.name.toLowerCase();
+          if (!seen.has(key)) seen.set(key, m);
+        });
+        return Array.from(seen.values());
+      }
+
+      // Autofill macros when a known food name is typed
+      $('#name').addEventListener('change', () => {
+        const match = recentFoods(Store.data()).find(m => m.name.toLowerCase() === $('#name').value.trim().toLowerCase());
+        if (match && !$('#protein').value && !$('#carbs').value && !$('#fat').value) {
+          $('#protein').value = match.protein; $('#carbs').value = match.carbs; $('#fat').value = match.fat; updateKcal();
+        }
+      });
+
+      function addMeal(m) {
+        Store.update(d => {
+          d.meals.push({ id: Store.uid(), date, type: m.type, name: m.name, protein: m.protein, carbs: m.carbs, fat: m.fat, calories: kcal(m.protein, m.carbs, m.fat) });
+        });
+      }
+
+      function render() {
+        const d = Store.data();
+        $('#date').value = date;
+        const isToday = date === Dates.today();
+        $('#totals-title').textContent = isToday ? "Today's totals" : 'Totals for ' + Dates.fmt(date);
+
+        const t = dayTotals(d, date);
+        $('#totals').innerHTML =
+          macroBar('Calories', 'cal', t.calories, d.targets.calories, 'kcal') +
+          macroBar('Protein', 'protein', t.protein, d.targets.protein, 'g') +
+          macroBar('Carbs', 'carbs', t.carbs, d.targets.carbs, 'g') +
+          macroBar('Fat', 'fat', t.fat, d.targets.fat, 'g') +
+          '<p class="muted small" style="margin-top:1rem">' + (t.count
+            ? 'Remaining: ' + fmtN(Math.max(0, d.targets.protein - t.protein)) + ' g protein · ' + fmtN(Math.max(0, d.targets.carbs - t.carbs)) + ' g carbs · ' + fmtN(Math.max(0, d.targets.fat - t.fat)) + ' g fat'
+            : 'Nothing logged for this day yet.') + '</p>';
+
+        const meals = d.meals.filter(m => m.date === date);
+        if (!meals.length) {
+          $('#log').innerHTML = '<p class="empty">No food logged.<br><span class="small">Add your first meal using the form.</span></p>';
+        } else {
+          $('#log').innerHTML = Object.keys(TYPES).map(type => {
+            const items = meals.filter(m => m.type === type);
+            if (!items.length) return '';
+            const cal = items.reduce((s, m) => s + m.calories, 0);
+            return '<h3 class="row between" style="margin-top:.5rem"><span>' + TYPES[type] + '</span><span class="muted small">' + fmtN(cal) + ' kcal</span></h3>' +
+              '<ul class="list">' + items.map(m =>
+                '<li><div class="grow"><div class="title">' + esc(m.name) + '</div><div class="macro-pills" style="margin-top:.3rem">' +
+                '<span class="pill"><span class="dot protein"></span><b>' + fmtN(m.protein, 1) + 'g</b> P</span>' +
+                '<span class="pill"><span class="dot carbs"></span><b>' + fmtN(m.carbs, 1) + 'g</b> C</span>' +
+                '<span class="pill"><span class="dot fat"></span><b>' + fmtN(m.fat, 1) + 'g</b> F</span>' +
+                '<span class="pill"><b>' + fmtN(m.calories) + '</b> kcal</span></div></div>' +
+                '<button class="btn-icon btn" data-del="' + esc(m.id) + '" aria-label="Delete ' + esc(m.name) + '">✕</button></li>').join('') + '</ul>';
+          }).join('');
+        }
+
+        const recent = recentFoods(d).slice(0, 12);
+        $('#recent').innerHTML = recent.length
+          ? recent.map((m, i) => '<button class="chip" data-recent="' + i + '">' + esc(m.name) + '<span class="muted">' + fmtN(m.calories) + '</span></button>').join('')
+          : '<p class="muted small">Foods you log will appear here for one-tap adding.</p>';
+        $('#recent').dataset.items = JSON.stringify(recent.map(m => ({ name: m.name, protein: m.protein, carbs: m.carbs, fat: m.fat })));
+        $('#food-names').innerHTML = recentFoods(d).map(m => '<option value="' + esc(m.name) + '">').join('');
+        $('#copy').disabled = !d.meals.some(m => m.date === Dates.addDays(date, -1));
+      }
+
+      $('#add').addEventListener('submit', e => {
+        e.preventDefault();
+        const name = $('#name').value.trim();
+        const p = num($('#protein').value), c = num($('#carbs').value), f = num($('#fat').value);
+        if (!name) return;
+        if (p < 0 || c < 0 || f < 0) return MF.toast('Macros cannot be negative');
+        addMeal({ type: $('#type').value, name, protein: p, carbs: c, fat: f });
+        $('#add').reset(); updateKcal();
+        MF.toast('Added ' + name);
+        render();
+        $('#name').focus();
+      });
+
+      $('#recent').addEventListener('click', e => {
+        const btn = e.target.closest('[data-recent]');
+        if (!btn) return;
+        const m = JSON.parse($('#recent').dataset.items)[+btn.dataset.recent];
+        addMeal(Object.assign({ type: $('#type').value }, m));
+        MF.toast('Added ' + m.name);
+        render();
+      });
+
+      $('#log').addEventListener('click', e => {
+        const btn = e.target.closest('[data-del]');
+        if (!btn) return;
+        Store.update(d => { d.meals = d.meals.filter(m => m.id !== btn.dataset.del); });
+        render();
+      });
+
+      $('#copy').addEventListener('click', () => {
+        const prev = Dates.addDays(date, -1);
+        const items = Store.data().meals.filter(m => m.date === prev);
+        items.forEach(m => addMeal(m));
+        MF.toast('Copied ' + items.length + ' item' + (items.length === 1 ? '' : 's') + ' from ' + Dates.fmt(prev));
+        render();
+      });
+
+      function setDate(k) { date = k; history.replaceState(null, '', '?date=' + k); render(); }
+      $('#prev').addEventListener('click', () => setDate(Dates.addDays(date, -1)));
+      $('#next').addEventListener('click', () => setDate(Dates.addDays(date, 1)));
+      $('#today').addEventListener('click', () => setDate(Dates.today()));
+      $('#date').addEventListener('change', e => { if (Dates.isValid(e.target.value)) setDate(e.target.value); });
+
+      render();
+    })();
+  </script>
+</body>
+</html>

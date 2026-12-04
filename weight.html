@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <title>Weight · MacroFitness</title>
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <main>
+    <div class="container">
+      <div class="page-head">
+        <div>
+          <h1>Weight</h1>
+          <p>Weigh in a few times a week. The trend over weeks is what counts.</p>
+        </div>
+      </div>
+
+      <div class="grid grid-4" id="stats" style="margin-bottom:1.25rem"></div>
+
+      <section class="card" style="margin-bottom:1.25rem">
+        <h2>Weight over time <span class="spacer"></span>
+          <div class="segmented" id="range" role="group" aria-label="Time range">
+            <button data-range="30">1M</button>
+            <button data-range="90" class="active">3M</button>
+            <button data-range="180">6M</button>
+            <button data-range="365">1Y</button>
+            <button data-range="0">All</button>
+          </div>
+        </h2>
+        <div class="chart" id="chart"></div>
+      </section>
+
+      <div class="grid grid-2">
+        <section class="card">
+          <h2>Log a weigh-in</h2>
+          <form id="add">
+            <div class="form-row">
+              <div class="field"><label for="date">Date</label><input id="date" type="date" required></div>
+              <div class="field"><label for="kg">Weight</label><div class="input-unit"><input id="kg" type="number" inputmode="decimal" step="0.1" min="1" required><span class="wu"></span></div></div>
+            </div>
+            <button class="btn btn-primary" type="submit">Save weigh-in</button>
+            <p class="muted small" style="margin-top:.75rem">One entry per day. Saving a date that already has an entry updates it.</p>
+          </form>
+        </section>
+
+        <section class="card">
+          <h2>History</h2>
+          <div class="table-wrap" style="max-height:360px;overflow-y:auto">
+            <table>
+              <thead><tr><th>Date</th><th class="num">Weight</th><th class="num">Change</th><th></th></tr></thead>
+              <tbody id="history"></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <script src="js/core.js"></script>
+  <script>
+    (function () {
+      if (!MF.initPage('weight')) return;
+      const { Store, Dates, Units, esc, $, $$, fmtN, sortedWeights } = MF;
+      let range = 90;
+
+      $('#date').value = Dates.today();
+
+      function stats(d) {
+        const u = d.profile.units, wl = Units.wLabel(u);
+        const ws = sortedWeights(d);
+        const latest = ws[ws.length - 1], first = ws[0];
+        const lastWeek = ws.filter(w => w.date > Dates.addDays(Dates.today(), -7));
+        const avg = lastWeek.length ? lastWeek.reduce((s, w) => s + w.kg, 0) / lastWeek.length : null;
+        const show = kg => kg == null ? '–' : fmtN(Units.toDisplay(kg, u), 1) + '<small> ' + wl + '</small>';
+        const signedW = kg => MF.signed(Units.toDisplay(kg, u)) + ' ' + wl;
+        const goal = d.profile.goalWeightKg;
+        $('#stats').innerHTML = [
+          ['Current', show(latest && latest.kg), latest ? Dates.fmt(latest.date) : 'No entries yet'],
+          ['7-day average', show(avg), lastWeek.length + ' weigh-in' + (lastWeek.length === 1 ? '' : 's') + ' this week'],
+          ['Total change', latest && first && ws.length > 1 ? signedW(latest.kg - first.kg).replace(' ' + wl, '<small> ' + wl + '</small>') : '–', first ? 'since ' + Dates.fmt(first.date, { month: 'short', day: 'numeric', year: 'numeric' }) : ''],
+          ['To goal', goal && latest ? fmtN(Math.abs(Units.toDisplay(latest.kg - goal, u)), 1) + '<small> ' + wl + '</small>' : '–', goal ? 'Goal: ' + Units.fmtW(goal, u) : '<a href="settings.html">Set a goal weight</a>']
+        ].map(s => '<div class="stat"><div class="label">' + s[0] + '</div><div class="value">' + s[1] + '</div><div class="delta">' + s[2] + '</div></div>').join('');
+      }
+
+      // ------------------------------------------------------------ chart
+      function chart(d) {
+        const el = $('#chart');
+        const u = d.profile.units;
+        const all = sortedWeights(d);
+        const from = range ? Dates.addDays(Dates.today(), -range) : null;
+        const pts = all.filter(w => !from || w.date >= from);
+        if (pts.length < 2) {
+          el.innerHTML = '<p class="empty">' + (all.length < 2 ? 'Log at least two weigh-ins to see your graph.' : 'Not enough weigh-ins in this range. Try a longer range.') + '</p>';
+          return;
+        }
+        const W = Math.max(320, el.clientWidth), H = 280;
+        const m = { t: 16, r: 16, b: 30, l: 46 };
+        const iw = W - m.l - m.r, ih = H - m.t - m.b;
+        const vals = pts.map(p => Units.toDisplay(p.kg, u));
+        const goal = d.profile.goalWeightKg ? Units.toDisplay(d.profile.goalWeightKg, u) : null;
+        let lo = Math.min.apply(null, vals), hi = Math.max.apply(null, vals);
+        if (goal != null && goal >= lo - (hi - lo) && goal <= hi + (hi - lo)) { lo = Math.min(lo, goal); hi = Math.max(hi, goal); }
+        const pad = Math.max((hi - lo) * 0.15, 1);
+        lo -= pad; hi += pad;
+        const step = niceStep((hi - lo) / 4);
+        lo = Math.floor(lo / step) * step; hi = Math.ceil(hi / step) * step;
+        const t0 = Dates.parse(pts[0].date).getTime(), t1 = Dates.parse(pts[pts.length - 1].date).getTime();
+        const x = k => m.l + ((Dates.parse(k).getTime() - t0) / Math.max(1, t1 - t0)) * iw;
+        const y = v => m.t + (1 - (v - lo) / (hi - lo)) * ih;
+
+        let svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Weight over time, ' + pts.length + ' weigh-ins" tabindex="0">' +
+          '<defs><linearGradient id="wgrad" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#4ade80" stop-opacity=".18"/><stop offset="1" stop-color="#4ade80" stop-opacity="0"/></linearGradient></defs>';
+        for (let v = lo; v <= hi + 1e-9; v += step) {
+          svg += '<line class="grid-line" x1="' + m.l + '" x2="' + (W - m.r) + '" y1="' + y(v) + '" y2="' + y(v) + '"/>' +
+            '<text class="axis-label" x="' + (m.l - 8) + '" y="' + (y(v) + 4) + '" text-anchor="end">' + fmtN(v, 1) + '</text>';
+        }
+        // x labels: ~5 evenly spaced dates
+        const ticks = Math.min(5, pts.length);
+        for (let i = 0; i < ticks; i++) {
+          const t = t0 + ((t1 - t0) * i) / (ticks - 1);
+          const k = Dates.key(new Date(t));
+          svg += '<text class="axis-label" x="' + x(k) + '" y="' + (H - 8) + '" text-anchor="' + (i === 0 ? 'start' : i === ticks - 1 ? 'end' : 'middle') + '">' +
+            Dates.fmt(k, { month: 'short', day: 'numeric' }) + '</text>';
+        }
+        if (goal != null && goal >= lo && goal <= hi) {
+          svg += '<line class="goal-line" x1="' + m.l + '" x2="' + (W - m.r) + '" y1="' + y(goal) + '" y2="' + y(goal) + '"/>' +
+            '<text class="goal-label" x="' + (W - m.r) + '" y="' + (y(goal) - 6) + '" text-anchor="end">Goal ' + fmtN(goal, 1) + ' ' + Units.wLabel(u) + '</text>';
+        }
+        const line = pts.map((p, i) => x(p.date).toFixed(1) + ',' + y(vals[i]).toFixed(1)).join(' ');
+        svg += '<polygon class="series-area" points="' + x(pts[0].date) + ',' + (m.t + ih) + ' ' + line + ' ' + x(pts[pts.length - 1].date) + ',' + (m.t + ih) + '"/>';
+        svg += '<polyline class="series" points="' + line + '"/>';
+        if (pts.length <= 60) pts.forEach((p, i) => { svg += '<circle class="point" r="4" cx="' + x(p.date) + '" cy="' + y(vals[i]) + '"/>'; });
+        // Direct label on the latest point
+        const lx = x(pts[pts.length - 1].date), ly = y(vals[vals.length - 1]);
+        svg += '<text class="axis-label" style="fill:var(--text);font-weight:600" x="' + (lx - 8) + '" y="' + (ly - 10) + '" text-anchor="end">' + fmtN(vals[vals.length - 1], 1) + '</text>';
+        svg += '<g id="hover" style="display:none"><line class="crosshair" y1="' + m.t + '" y2="' + (m.t + ih) + '"/><circle class="hover-point" r="5"/></g>';
+        svg += '<rect x="' + m.l + '" y="' + m.t + '" width="' + iw + '" height="' + ih + '" fill="transparent" id="hit"/></svg>';
+        el.innerHTML = svg + '<div class="tooltip" id="tip" hidden></div>';
+
+        const svgEl = el.querySelector('svg'), hover = $('#hover'), tip = $('#tip');
+        let current = -1;
+        function show(i) {
+          current = i;
+          const px = x(pts[i].date), py = y(vals[i]);
+          hover.style.display = '';
+          hover.querySelector('line').setAttribute('x1', px); hover.querySelector('line').setAttribute('x2', px);
+          hover.querySelector('circle').setAttribute('cx', px); hover.querySelector('circle').setAttribute('cy', py);
+          const scale = svgEl.getBoundingClientRect().width / W;
+          tip.hidden = false;
+          tip.style.left = Math.min(Math.max(px * scale, 60), el.clientWidth - 60) + 'px';
+          tip.style.top = py * scale + 'px';
+          const prev = i > 0 ? vals[i] - vals[i - 1] : null;
+          tip.innerHTML = '<strong>' + fmtN(vals[i], 1) + ' ' + Units.wLabel(u) + '</strong><span>' + esc(Dates.fmt(pts[i].date, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })) +
+            (prev != null ? ' · ' + MF.signed(prev) : '') + '</span>';
+        }
+        function hide() { hover.style.display = 'none'; tip.hidden = true; current = -1; }
+        svgEl.addEventListener('pointermove', e => {
+          const r = svgEl.getBoundingClientRect();
+          const mx = ((e.clientX - r.left) / r.width) * W;
+          let best = 0, bd = Infinity;
+          pts.forEach((p, i) => { const dd = Math.abs(x(p.date) - mx); if (dd < bd) { bd = dd; best = i; } });
+          show(best);
+        });
+        svgEl.addEventListener('pointerleave', hide);
+        svgEl.addEventListener('blur', hide);
+        svgEl.addEventListener('focus', () => show(pts.length - 1));
+        svgEl.addEventListener('keydown', e => {
+          if (e.key === 'ArrowLeft') { e.preventDefault(); show(Math.max(0, current - 1)); }
+          if (e.key === 'ArrowRight') { e.preventDefault(); show(Math.min(pts.length - 1, current + 1)); }
+        });
+      }
+      function niceStep(raw) {
+        const p = Math.pow(10, Math.floor(Math.log10(raw)));
+        const n = raw / p;
+        return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 2.5 ? 2.5 : n <= 5 ? 5 : 10) * p;
+      }
+
+      function history(d) {
+        const u = d.profile.units;
+        const ws = sortedWeights(d).reverse();
+        $('#history').innerHTML = ws.length ? ws.map((w, i) => {
+          const prev = ws[i + 1];
+          const ch = prev ? Units.toDisplay(w.kg - prev.kg, u) : null;
+          return '<tr><td>' + esc(Dates.fmt(w.date, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })) + '</td>' +
+            '<td class="num">' + fmtN(Units.toDisplay(w.kg, u), 1) + ' ' + Units.wLabel(u) + '</td>' +
+            '<td class="num muted">' + (ch == null ? '' : MF.signed(ch)) + '</td>' +
+            '<td class="num"><button class="btn btn-icon" data-del="' + esc(w.id) + '" aria-label="Delete entry">✕</button></td></tr>';
+        }).join('') : '<tr><td colspan="4" class="empty">No weigh-ins yet.</td></tr>';
+      }
+
+      function render() {
+        const d = Store.data();
+        $$('.wu').forEach(e => { e.textContent = Units.wLabel(d.profile.units); });
+        stats(d); chart(d); history(d);
+      }
+
+      $('#range').addEventListener('click', e => {
+        const b = e.target.closest('[data-range]');
+        if (!b) return;
+        range = +b.dataset.range;
+        $$('#range button').forEach(x => x.classList.toggle('active', x === b));
+        chart(Store.data());
+      });
+      $('#add').addEventListener('submit', e => {
+        e.preventDefault();
+        const date = $('#date').value, v = parseFloat($('#kg').value);
+        if (!Dates.isValid(date) || !(v > 0)) return;
+        Store.update(d => {
+          const kg = Units.toKg(v, d.profile.units);
+          const ex = d.weights.find(w => w.date === date);
+          if (ex) ex.kg = kg; else d.weights.push({ id: Store.uid(), date, kg });
+        });
+        $('#kg').value = '';
+        MF.toast('Weigh-in saved');
+        render();
+      });
+      $('#history').addEventListener('click', e => {
+        const b = e.target.closest('[data-del]');
+        if (!b || !confirm('Delete this weigh-in?')) return;
+        Store.update(d => { d.weights = d.weights.filter(w => w.id !== b.dataset.del); });
+        render();
+      });
+      let rt;
+      window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => chart(Store.data()), 150); });
+
+      render();
+    })();
+  </script>
+</body>
+</html>

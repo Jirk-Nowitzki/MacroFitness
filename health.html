@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <title>Health · MacroFitness</title>
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <main>
+    <div class="container">
+      <div class="page-head">
+        <div>
+          <h1>Health &amp; sickness</h1>
+          <p>Log when you're ill so missed workouts and weight changes make sense later. Sick days show on your calendar.</p>
+        </div>
+      </div>
+
+      <div id="current"></div>
+
+      <div class="grid grid-2">
+        <section class="card">
+          <h2 id="form-title">Log a sickness</h2>
+          <form id="add">
+            <label>How bad is it?</label>
+            <div class="options" style="grid-template-columns:1fr 1fr;margin-bottom:1rem" id="severity">
+              <button type="button" class="option selected" data-value="mild"><span class="emoji">🤧</span><span><strong>Mild</strong><span class="desc">Cold, sniffles, a bit run down</span></span></button>
+              <button type="button" class="option" data-value="severe"><span class="emoji">🤒</span><span><strong>Severe</strong><span class="desc">Fever, flu, stomach bug, bed rest</span></span></button>
+            </div>
+            <div class="form-row">
+              <div class="field"><label for="start">Started on</label><input id="start" type="date" required></div>
+              <div class="field"><label for="days">How long</label><div class="input-unit"><input id="days" type="number" inputmode="numeric" min="1" max="365" value="3" required><span>days</span></div></div>
+            </div>
+            <div class="field"><label for="notes">Symptoms or notes <span class="muted">(optional)</span></label><textarea id="notes" maxlength="300" placeholder="e.g. sore throat, no appetite"></textarea></div>
+            <p class="muted small" id="ends" style="margin-bottom:1rem"></p>
+            <div class="row">
+              <button class="btn btn-primary" type="submit" id="submit">Save</button>
+              <button class="btn" type="button" id="cancel" hidden>Cancel edit</button>
+            </div>
+          </form>
+        </section>
+
+        <section class="card">
+          <h2>Sickness history <span class="spacer"></span><a class="small" href="calendar.html">View on calendar →</a></h2>
+          <div id="list"></div>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <script src="js/core.js"></script>
+  <script>
+    (function () {
+      if (!MF.initPage('health')) return;
+      const { Store, Dates, esc, $, $$, sicknessOn } = MF;
+      let severity = 'mild';
+      let editId = null;
+
+      $('#start').value = Dates.today();
+
+      function setSeverity(v) {
+        severity = v;
+        $$('#severity .option').forEach(b => b.classList.toggle('selected', b.dataset.value === v));
+      }
+      $('#severity').addEventListener('click', e => { const b = e.target.closest('[data-value]'); if (b) setSeverity(b.dataset.value); });
+
+      function updateEnds() {
+        const s = $('#start').value, n = parseInt($('#days').value, 10);
+        $('#ends').textContent = Dates.isValid(s) && n > 0 ? 'Lasts until ' + Dates.fmtLong(Dates.addDays(s, n - 1)) + '.' : '';
+      }
+      $('#start').addEventListener('input', updateEnds);
+      $('#days').addEventListener('input', updateEnds);
+
+      function resetForm() {
+        editId = null;
+        $('#add').reset();
+        $('#start').value = Dates.today();
+        $('#days').value = 3;
+        setSeverity('mild');
+        $('#form-title').textContent = 'Log a sickness';
+        $('#submit').textContent = 'Save';
+        $('#cancel').hidden = true;
+        updateEnds();
+      }
+
+      function render() {
+        const d = Store.data();
+        const today = Dates.today();
+        const now = sicknessOn(d, today)[0];
+        $('#current').innerHTML = now
+          ? '<div class="banner ' + now.severity + '"><span class="icon">' + (now.severity === 'severe' ? '🤒' : '🤧') + '</span><div><strong>You\'re logged as ' + now.severity + 'ly sick today (day ' +
+            (Dates.diffDays(now.start, today) + 1) + ' of ' + now.days + ').</strong><br><span class="small">' +
+            (now.severity === 'severe' ? 'Rest is training right now. Prioritise sleep, fluids and enough food. Ease back in at lighter weights once you\'re better.'
+              : 'Light training is usually fine if symptoms are above the neck. Skip it if you have a fever or chest symptoms.') +
+            '</span><br><button class="btn btn-sm" style="margin-top:.6rem" data-recovered="' + esc(now.id) + '">I\'ve recovered: end it today</button></div></div>'
+          : '<div class="banner info"><span class="icon">💚</span><div><strong>No sickness logged for today.</strong><br><span class="small">Feeling unwell? Log it below.</span></div></div>';
+
+        const items = d.sickness.slice().sort((a, b) => b.start.localeCompare(a.start));
+        $('#list').innerHTML = items.length ? '<ul class="list">' + items.map(s => {
+          const end = Dates.addDays(s.start, s.days - 1);
+          const active = today >= s.start && today <= end;
+          return '<li><div class="grow"><div class="title"><span class="badge ' + s.severity + '">' + (s.severity === 'severe' ? '🤒 Severe' : '🤧 Mild') + '</span> ' +
+            (active ? '<span class="badge neutral">Ongoing</span>' : '') + '</div>' +
+            '<div class="meta">' + esc(Dates.fmt(s.start, { month: 'short', day: 'numeric', year: 'numeric' })) + ' → ' + esc(Dates.fmt(end, { month: 'short', day: 'numeric', year: 'numeric' })) +
+            ' · ' + s.days + ' day' + (s.days === 1 ? '' : 's') + '</div>' +
+            (s.notes ? '<div class="meta">' + esc(s.notes) + '</div>' : '') + '</div>' +
+            '<button class="btn btn-sm" data-edit="' + esc(s.id) + '">Edit</button>' +
+            '<button class="btn btn-icon" data-del="' + esc(s.id) + '" aria-label="Delete">✕</button></li>';
+        }).join('') + '</ul>' : '<p class="empty">No sick days logged. Here\'s to keeping it that way.</p>';
+      }
+
+      $('#add').addEventListener('submit', e => {
+        e.preventDefault();
+        const start = $('#start').value, days = parseInt($('#days').value, 10);
+        if (!Dates.isValid(start) || !(days >= 1)) return;
+        Store.update(d => {
+          const entry = { id: editId || Store.uid(), start, days, severity, notes: $('#notes').value.trim() };
+          d.sickness = d.sickness.filter(s => s.id !== entry.id);
+          d.sickness.push(entry);
+        });
+        MF.toast(editId ? 'Updated' : 'Logged. Get well soon');
+        resetForm();
+        render();
+      });
+      $('#cancel').addEventListener('click', resetForm);
+
+      document.addEventListener('click', e => {
+        const b = e.target.closest('button');
+        if (!b) return;
+        const d = Store.data();
+        if (b.dataset.del && confirm('Delete this entry?')) {
+          Store.update(x => { x.sickness = x.sickness.filter(s => s.id !== b.dataset.del); });
+          if (editId === b.dataset.del) resetForm();
+          render();
+        }
+        if (b.dataset.edit) {
+          const s = d.sickness.find(x => x.id === b.dataset.edit);
+          editId = s.id;
+          setSeverity(s.severity);
+          $('#start').value = s.start; $('#days').value = s.days; $('#notes').value = s.notes || '';
+          $('#form-title').textContent = 'Edit sickness';
+          $('#submit').textContent = 'Update';
+          $('#cancel').hidden = false;
+          updateEnds();
+          $('#add').scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+        if (b.dataset.recovered) {
+          Store.update(x => {
+            const s = x.sickness.find(y => y.id === b.dataset.recovered);
+            s.days = Dates.diffDays(s.start, Dates.today()) + 1;
+          });
+          MF.toast('Glad you\'re feeling better!');
+          render();
+        }
+      });
+
+      resetForm();
+      render();
+    })();
+  </script>
+</body>
+</html>

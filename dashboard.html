@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <title>Dashboard · MacroFitness</title>
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <main>
+    <div class="container">
+      <div class="page-head">
+        <div>
+          <h1 id="greeting"></h1>
+          <p id="today-label"></p>
+        </div>
+        <div class="row">
+          <a class="btn" href="meals.html">+ Meal</a>
+          <a class="btn btn-primary" href="training.html">Log workout</a>
+        </div>
+      </div>
+
+      <div id="sick-banner"></div>
+
+      <div class="grid grid-4" id="stats" style="margin-bottom:1.25rem"></div>
+
+      <div class="grid grid-2">
+        <section class="card">
+          <h2>Today's macros <span class="spacer"></span><a class="small" href="meals.html">Log a meal →</a></h2>
+          <div id="macros"></div>
+        </section>
+
+        <section class="card">
+          <h2>Today's training <span class="spacer"></span><a class="small" href="training.html?tab=schedule">Edit split →</a></h2>
+          <div id="training"></div>
+        </section>
+
+        <section class="card">
+          <h2>Quick weigh-in <span class="spacer"></span><a class="small" href="weight.html">See graph →</a></h2>
+          <form id="weigh" class="row" style="align-items:flex-end">
+            <div style="flex:1;min-width:140px">
+              <label for="w">Today's weight</label>
+              <div class="input-unit"><input id="w" type="number" inputmode="decimal" step="0.1" required><span id="wunit"></span></div>
+            </div>
+            <button class="btn btn-primary" type="submit">Save</button>
+          </form>
+          <p class="muted small" id="weigh-note" style="margin-top:.75rem"></p>
+        </section>
+
+        <section class="card">
+          <h2>This week <span class="spacer"></span><a class="small" href="calendar.html">Open calendar →</a></h2>
+          <div id="week"></div>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <script src="js/core.js"></script>
+  <script>
+    (function () {
+      const account = MF.initPage('dashboard');
+      if (!account) return;
+      const { Store, Dates, Units, esc, $, fmtN, macroBar, dayTotals, sortedWeights, sicknessOn } = MF;
+
+      function render() {
+        const d = Store.data();
+        const units = d.profile.units;
+        const t = d.targets;
+        const today = Dates.today();
+        const hour = new Date().getHours();
+        $('#greeting').textContent = (hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening') + ', ' + account.name.split(/\s+/)[0];
+        $('#today-label').textContent = Dates.fmtLong(today);
+
+        // Sickness banner
+        const sick = sicknessOn(d, today)[0];
+        if (sick) {
+          const day = Dates.diffDays(sick.start, today) + 1;
+          $('#sick-banner').innerHTML = '<div class="banner ' + sick.severity + '"><span class="icon">' + (sick.severity === 'severe' ? '🤒' : '🤧') + '</span><div><strong>' +
+            (sick.severity === 'severe' ? 'Severe' : 'Mild') + ' sickness: day ' + day + ' of ' + sick.days + '</strong><br><span class="small">' +
+            (sick.severity === 'severe' ? 'Rest up. Skip training and focus on fluids, sleep and eating enough.' : 'Train lighter if you feel up to it, and skip it if symptoms are below the neck.') +
+            '</span></div></div>';
+        } else $('#sick-banner').innerHTML = '';
+
+        // Stats
+        const tot = dayTotals(d, today);
+        const ws = sortedWeights(d);
+        const latest = ws[ws.length - 1];
+        const weekAgo = Dates.addDays(today, -7);
+        const prior = ws.filter(w => w.date <= weekAgo).pop();
+        const change = latest && prior ? latest.kg - prior.kg : null;
+        const weekStart = Dates.addDays(today, -((new Date().getDay() + 6) % 7)); // Monday
+        const weekSessions = d.sessions.filter(s => s.date >= weekStart && s.date <= today).length;
+        const planned = Object.values(d.schedule).filter(Boolean).length;
+        // Consecutive days with at least one meal, counting back from today
+        // (or from yesterday if today has nothing logged yet).
+        const mealDays = new Set(d.meals.map(m => m.date));
+        let streak = 0;
+        let k = mealDays.has(today) ? today : Dates.addDays(today, -1);
+        while (mealDays.has(k)) { streak++; k = Dates.addDays(k, -1); }
+        const calLeft = t.calories - tot.calories;
+        $('#stats').innerHTML = [
+          ['Calories left', fmtN(Math.abs(calLeft)) + (calLeft < 0 ? '<small> over</small>' : ''), fmtN(tot.calories) + ' of ' + fmtN(t.calories) + ' eaten'],
+          ['Latest weight', latest ? fmtN(Units.toDisplay(latest.kg, units), 1) + '<small> ' + Units.wLabel(units) + '</small>' : '–',
+            change == null ? (latest ? Dates.fmt(latest.date) : 'No weigh-ins yet') : MF.signed(Units.toDisplay(change, units)) + ' ' + Units.wLabel(units) + ' vs last week'],
+          ['Workouts this week', weekSessions + (planned ? '<small> / ' + planned + '</small>' : ''), planned ? 'planned in your split' : 'Set up your split in Training'],
+          ['Logging streak', streak + '<small> day' + (streak === 1 ? '' : 's') + '</small>', streak ? 'Keep it going' : 'Log a meal to start one']
+        ].map(s => '<div class="stat"><div class="label">' + s[0] + '</div><div class="value">' + s[1] + '</div><div class="delta">' + s[2] + '</div></div>').join('');
+
+        // Macros
+        $('#macros').innerHTML =
+          macroBar('Calories', 'cal', tot.calories, t.calories, 'kcal') +
+          macroBar('Protein', 'protein', tot.protein, t.protein, 'g') +
+          macroBar('Carbs', 'carbs', tot.carbs, t.carbs, 'g') +
+          macroBar('Fat', 'fat', tot.fat, t.fat, 'g') +
+          (tot.count ? '' : '<p class="muted small" style="margin-top:1rem">Nothing logged yet today.</p>');
+
+        // Training
+        const routineId = d.schedule[new Date().getDay()];
+        const routine = d.routines.find(r => r.id === routineId);
+        const done = d.sessions.filter(s => s.date === today);
+        let html = '';
+        if (done.length) {
+          html += done.map(s => '<div class="banner info" style="margin-bottom:.75rem"><span class="icon">✅</span><div><strong>' + esc(s.routineName) + ' done</strong><br><span class="small">' +
+            s.exercises.length + ' exercises · ' + s.exercises.reduce((n, e) => n + e.sets.length, 0) + ' sets</span></div></div>').join('');
+        }
+        if (routine && !done.some(s => s.routineId === routine.id)) {
+          html += '<p style="margin-bottom:.5rem">Scheduled: <strong>' + esc(routine.name) + '</strong></p><ul class="list">' +
+            routine.exercises.map(e => '<li><span class="grow">' + esc(e.name) + '</span><span class="muted small">' + e.sets + ' × ' + esc(e.reps) + '</span></li>').join('') +
+            '</ul><a class="btn btn-primary btn-block" style="margin-top:1rem" href="training.html">Start ' + esc(routine.name) + '</a>';
+        } else if (!routine && !done.length) {
+          html += d.routines.length
+            ? '<p class="empty">Rest day 😌<br><span class="small">Nothing scheduled for today.</span></p>'
+            : '<p class="empty">No routines yet.<br><a href="training.html?tab=routines">Build your first routine →</a></p>';
+        }
+        $('#training').innerHTML = html;
+
+        // Weigh-in
+        $('#wunit').textContent = Units.wLabel(units);
+        const todays = d.weights.find(w => w.date === today);
+        $('#weigh-note').textContent = todays ? 'Logged today: ' + Units.fmtW(todays.kg, units) + '. Saving again will update it.' : (latest ? 'Last weigh-in: ' + Units.fmtW(latest.kg, units) + ' on ' + Dates.fmt(latest.date) + '.' : '');
+
+        // Week overview
+        const names = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+        let rows = '';
+        for (let i = 0; i < 7; i++) {
+          const k = Dates.addDays(weekStart, i);
+          const dt = dayTotals(d, k);
+          const s = d.sessions.filter(x => x.date === k);
+          const r = d.routines.find(x => x.id === d.schedule[Dates.parse(k).getDay()]);
+          const ill = sicknessOn(d, k)[0];
+          const isToday = k === today;
+          rows += '<li' + (isToday ? ' style="font-weight:600"' : '') + '><span style="width:42px" class="' + (isToday ? '' : 'muted') + '">' + names[i] + '</span><span class="grow small">' +
+            (s.length ? '✅ ' + esc(s.map(x => x.routineName).join(', ')) : r ? (k < today ? '<span class="muted">Missed: ' + esc(r.name) + '</span>' : '<span class="muted">' + esc(r.name) + '</span>') : '<span class="muted">Rest</span>') +
+            (ill ? ' <span class="badge ' + ill.severity + '">' + (ill.severity === 'severe' ? 'Severe' : 'Mild') + ' sick</span>' : '') +
+            '</span><span class="small muted">' + (dt.count ? fmtN(dt.calories) + ' kcal' : '') + '</span></li>';
+        }
+        $('#week').innerHTML = '<ul class="list">' + rows + '</ul>';
+      }
+
+      $('#weigh').addEventListener('submit', e => {
+        e.preventDefault();
+        const v = parseFloat($('#w').value);
+        if (!(v > 0)) return;
+        const today = Dates.today();
+        Store.update(d => {
+          const kg = Units.toKg(v, d.profile.units);
+          const ex = d.weights.find(w => w.date === today);
+          if (ex) ex.kg = kg; else d.weights.push({ id: Store.uid(), date: today, kg });
+        });
+        $('#w').value = '';
+        MF.toast('Weight saved');
+        render();
+      });
+
+      render();
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <title>Settings · MacroFitness</title>
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <main>
+    <div class="container">
+      <div class="page-head">
+        <div>
+          <h1>Settings</h1>
+          <p>Update your details and plan, and manage your data.</p>
+        </div>
+      </div>
+
+      <div class="grid grid-2">
+        <section class="card">
+          <h2>Your details</h2>
+          <form id="profile">
+            <div class="form-row">
+              <div class="field"><label for="name">Name</label><input id="name" required maxlength="60"></div>
+              <div class="field"><label for="email">Email</label><input id="email" type="email" maxlength="120"></div>
+            </div>
+            <div class="form-row">
+              <div class="field"><label for="sex">Sex</label><select id="sex"><option value="male">Male</option><option value="female">Female</option></select></div>
+              <div class="field"><label for="age">Age</label><input id="age" type="number" min="13" max="100" required></div>
+              <div class="field"><label for="units">Units</label><select id="units"><option value="imperial">lb / ft</option><option value="metric">kg / cm</option></select></div>
+            </div>
+            <div class="form-row" id="height-row"></div>
+            <div class="form-row">
+              <div class="field"><label for="weight">Current weight</label><div class="input-unit"><input id="weight" type="number" step="0.1" required><span class="wu"></span></div></div>
+              <div class="field"><label for="goalw">Goal weight</label><div class="input-unit"><input id="goalw" type="number" step="0.1" placeholder="optional"><span class="wu"></span></div></div>
+            </div>
+            <div class="field"><label for="activity">Activity level</label><select id="activity"></select></div>
+            <div class="field"><label for="goal">Goal</label><select id="goal"></select></div>
+            <button class="btn btn-primary" type="submit">Save details</button>
+            <p class="muted small" style="margin-top:.6rem">Saving recalculates your recommended daily targets.</p>
+          </form>
+        </section>
+
+        <div class="stack">
+          <section class="card">
+            <h2>Daily targets</h2>
+            <p class="muted small" id="rec" style="margin-bottom:1rem"></p>
+            <form id="targets">
+              <div class="form-row">
+                <div class="field"><label for="tp">Protein</label><div class="input-unit"><input id="tp" type="number" min="0" required><span>g</span></div></div>
+                <div class="field"><label for="tc">Carbs</label><div class="input-unit"><input id="tc" type="number" min="0" required><span>g</span></div></div>
+                <div class="field"><label for="tf">Fat</label><div class="input-unit"><input id="tf" type="number" min="0" required><span>g</span></div></div>
+              </div>
+              <p style="margin-bottom:1rem">= <strong id="tkcal"></strong> kcal per day</p>
+              <div class="row">
+                <button class="btn btn-primary" type="submit">Save targets</button>
+                <button class="btn" type="button" id="userec">Use recommended</button>
+              </div>
+            </form>
+          </section>
+
+          <section class="card">
+            <h2>Your data</h2>
+            <p class="muted small" style="margin-bottom:1rem">Your data is stored in this browser. Export a backup to move it to another device or keep it safe.</p>
+            <div class="row">
+              <button class="btn" id="export">Export backup</button>
+              <label class="btn" style="margin:0;color:var(--text)">Import backup<input type="file" id="import" accept="application/json,.json" hidden></label>
+              <a class="btn" href="onboarding.html?tour=1">Replay welcome tour</a>
+            </div>
+          </section>
+
+          <section class="card">
+            <h2>Account</h2>
+            <div class="row">
+              <button class="btn" id="switch">Switch profile</button>
+              <button class="btn btn-danger" id="delete">Delete profile &amp; data</button>
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <script src="js/core.js"></script>
+  <script>
+    (function () {
+      const account = MF.initPage('settings');
+      if (!account) return;
+      const { Store, Units, ACTIVITY, GOALS, calcPlan, esc, $, $$, num, fmtN, kcal, sortedWeights } = MF;
+
+      $('#activity').innerHTML = Object.entries(ACTIVITY).map(([k, a]) => '<option value="' + k + '">' + a.label + ': ' + a.desc + '</option>').join('');
+      $('#goal').innerHTML = Object.entries(GOALS).map(([k, g]) => '<option value="' + k + '">' + g.label + '</option>').join('');
+
+      let units;
+      function heightRow(cm) {
+        if (units === 'metric') {
+          $('#height-row').innerHTML = '<div class="field"><label for="hcm">Height</label><div class="input-unit"><input id="hcm" type="number" required value="' + Math.round(cm) + '"><span>cm</span></div></div>';
+        } else {
+          const h = Units.cmToFtIn(cm);
+          $('#height-row').innerHTML = '<div class="field"><label for="hft">Height</label><div class="input-unit"><input id="hft" type="number" required value="' + h.ft + '"><span>ft</span></div></div>' +
+            '<div class="field"><label for="hin">&nbsp;</label><div class="input-unit"><input id="hin" type="number" required value="' + h.in + '" aria-label="Inches"><span>in</span></div></div>';
+        }
+        $$('.wu').forEach(e => { e.textContent = Units.wLabel(units); });
+      }
+      function readHeight() { return units === 'metric' ? num($('#hcm').value) : Units.ftInToCm(num($('#hft').value), num($('#hin').value)); }
+
+      function load() {
+        const d = Store.data();
+        const p = d.profile;
+        const acc = Store.current();
+        units = p.units;
+        $('#name').value = acc.name; $('#email').value = acc.email || '';
+        $('#sex').value = p.sex; $('#age').value = p.age; $('#units').value = units;
+        $('#activity').value = p.activity; $('#goal').value = p.goal;
+        const latest = sortedWeights(d).pop();
+        const kg = latest ? latest.kg : p.weightKg;
+        $('#weight').value = MF.round(Units.toDisplay(kg, units), 1);
+        $('#goalw').value = p.goalWeightKg ? MF.round(Units.toDisplay(p.goalWeightKg, units), 1) : '';
+        heightRow(p.heightCm);
+        loadTargets(d);
+      }
+      function loadTargets(d) {
+        const rec = calcPlan(Object.assign({}, d.profile, { weightKg: (sortedWeights(d).pop() || {}).kg || d.profile.weightKg }));
+        $('#rec').textContent = 'Recommended for you: ' + fmtN(rec.calories) + ' kcal (' + rec.protein + ' g protein, ' + rec.carbs + ' g carbs, ' + rec.fat + ' g fat).' + (d.targets.custom ? ' You are using custom targets.' : '');
+        $('#tp').value = d.targets.protein; $('#tc').value = d.targets.carbs; $('#tf').value = d.targets.fat;
+        updateKcal();
+        $('#userec').dataset.rec = JSON.stringify(rec);
+      }
+      function updateKcal() { $('#tkcal').textContent = fmtN(kcal($('#tp').value, $('#tc').value, $('#tf').value)); }
+      ['tp', 'tc', 'tf'].forEach(id => $('#' + id).addEventListener('input', updateKcal));
+
+      $('#units').addEventListener('change', () => {
+        const cm = readHeight();
+        const w = num($('#weight').value), gw = num($('#goalw').value);
+        const wkg = Units.toKg(w, units), gkg = gw ? Units.toKg(gw, units) : null;
+        units = $('#units').value;
+        $('#weight').value = MF.round(Units.toDisplay(wkg, units), 1);
+        $('#goalw').value = gkg ? MF.round(Units.toDisplay(gkg, units), 1) : '';
+        heightRow(cm);
+      });
+
+      $('#profile').addEventListener('submit', e => {
+        e.preventDefault();
+        const heightCm = readHeight(), age = parseInt($('#age').value, 10);
+        const weightKg = Units.toKg(num($('#weight').value), units);
+        const gw = num($('#goalw').value);
+        if (!(heightCm >= 120 && heightCm <= 230)) return MF.toast('Enter a valid height');
+        if (!(weightKg >= 30 && weightKg <= 300)) return MF.toast('Enter a valid weight');
+        if (!(age >= 13 && age <= 100)) return MF.toast('Enter a valid age');
+        Store.updateAccount({ name: $('#name').value.trim() || account.name, email: $('#email').value.trim() });
+        Store.update(d => {
+          d.profile = { sex: $('#sex').value, age, heightCm, weightKg, goalWeightKg: gw ? Units.toKg(gw, units) : null, activity: $('#activity').value, goal: $('#goal').value, units };
+          if (!d.targets.custom) {
+            const plan = calcPlan(d.profile);
+            d.targets = { calories: plan.calories, protein: plan.protein, carbs: plan.carbs, fat: plan.fat, custom: false };
+          }
+        });
+        MF.toast('Details saved');
+        setTimeout(() => location.reload(), 600);
+      });
+
+      $('#targets').addEventListener('submit', e => {
+        e.preventDefault();
+        const p = Math.round(num($('#tp').value)), c = Math.round(num($('#tc').value)), f = Math.round(num($('#tf').value));
+        Store.update(d => { d.targets = { protein: p, carbs: c, fat: f, calories: kcal(p, c, f), custom: true }; });
+        MF.toast('Targets saved');
+        loadTargets(Store.data());
+      });
+      $('#userec').addEventListener('click', () => {
+        const r = JSON.parse($('#userec').dataset.rec);
+        Store.update(d => { d.targets = { calories: r.calories, protein: r.protein, carbs: r.carbs, fat: r.fat, custom: false }; });
+        MF.toast('Using recommended targets');
+        loadTargets(Store.data());
+      });
+
+      $('#export').addEventListener('click', () => {
+        const blob = new Blob([Store.exportJSON()], { type: 'application/json' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = 'macrofitness-backup-' + MF.Dates.today() + '.json';
+        a.click();
+        URL.revokeObjectURL(a.href);
+      });
+      $('#import').addEventListener('change', e => {
+        const file = e.target.files[0];
+        if (!file) return;
+        if (!confirm('Importing replaces all data in this profile with the backup. Continue?')) { e.target.value = ''; return; }
+        file.text().then(text => {
+          try { Store.importJSON(text); MF.toast('Backup imported'); setTimeout(() => location.reload(), 600); }
+          catch (err) { MF.toast(err.message || 'Could not read that file'); }
+        });
+      });
+      $('#switch').addEventListener('click', () => { Store.signOut(); location.href = 'login.html'; });
+      $('#delete').addEventListener('click', () => {
+        if (!confirm('Permanently delete ' + account.name + '\'s profile and all logged data from this browser?')) return;
+        Store.deleteAccount(account.id);
+        location.href = 'login.html';
+      });
+
+      load();
+    })();
+  </script>
+</body>
+</html>

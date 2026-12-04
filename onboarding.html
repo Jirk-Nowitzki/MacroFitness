@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <title>Get started · MacroFitness</title>
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <main>
+    <div class="container wizard">
+      <div class="progress" aria-hidden="true"><div id="bar"></div></div>
+      <div class="step-count"><span id="count"></span><button class="btn btn-sm btn-ghost" id="skip" hidden>Skip tour</button></div>
+      <div class="card">
+        <div id="step" aria-live="polite"></div>
+        <p id="error" class="small" style="color:var(--danger);margin-top:1rem" role="alert"></p>
+        <div class="wizard-actions">
+          <button class="btn" id="back">Back</button>
+          <button class="btn btn-primary" id="next">Continue</button>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <script src="js/core.js"></script>
+  <script>
+    (function () {
+      const { Store, Units, ACTIVITY, GOALS, calcPlan, esc, $, $$, num, fmtN, Dates } = MF;
+      const account = MF.initPage('onboarding', { allowNotOnboarded: true, hideNav: true });
+      if (!account) return;
+
+      const tourOnly = MF.query('tour') === '1' && Store.data().onboarded;
+      const saved = Store.data().profile || {};
+      const p = Object.assign({ sex: '', age: '', heightCm: null, weightKg: null, goalWeightKg: null, activity: '', goal: '', units: 'imperial' }, saved);
+      const firstName = account.name.split(/\s+/)[0];
+
+      // ------------------------------------------------------------ steps
+      const steps = [
+        {
+          id: 'welcome',
+          render: () => `
+            <h1>Hi ${esc(firstName)}, let's build your plan 👋</h1>
+            <p class="lead">A few quick questions about you, then a short tour of the app.</p>
+            <ul class="tour-steps">
+              <li><div><strong>Tell us about you</strong><br><span class="muted">Age, height, weight and how active you are.</span></div></li>
+              <li><div><strong>Pick your goal</strong><br><span class="muted">Lose fat, maintain, or build muscle.</span></div></li>
+              <li><div><strong>Get your daily targets</strong><br><span class="muted">Calories, protein, carbs and fat, worked out for you.</span></div></li>
+              <li><div><strong>Learn the app</strong><br><span class="muted">Logging meals, weight and workouts, and where to see your progress.</span></div></li>
+            </ul>`
+        },
+        {
+          id: 'about',
+          render: () => `
+            <h1>About you</h1>
+            <p class="lead">Used to estimate how much energy your body burns each day.</p>
+            <label>Sex <span class="muted">(for the calorie formula)</span></label>
+            <div class="options" style="grid-template-columns:1fr 1fr;margin-bottom:1.25rem" data-group="sex">
+              <button type="button" class="option ${p.sex === 'male' ? 'selected' : ''}" data-value="male"><span class="emoji">♂️</span><strong>Male</strong></button>
+              <button type="button" class="option ${p.sex === 'female' ? 'selected' : ''}" data-value="female"><span class="emoji">♀️</span><strong>Female</strong></button>
+            </div>
+            <div class="field" style="max-width:200px">
+              <label for="age">Age</label>
+              <div class="input-unit"><input id="age" type="number" inputmode="numeric" min="13" max="100" value="${esc(p.age)}"><span>years</span></div>
+            </div>`,
+          bind: () => bindOptions('sex'),
+          collect: () => { p.age = parseInt($('#age').value, 10) || ''; },
+          validate: () => !p.sex ? 'Choose an option for sex.' : (!(p.age >= 13 && p.age <= 100) ? 'Enter an age between 13 and 100.' : '')
+        },
+        {
+          id: 'body',
+          render: () => {
+            const metric = p.units === 'metric';
+            const h = p.heightCm ? Units.cmToFtIn(p.heightCm) : { ft: '', in: '' };
+            const w = p.weightKg ? MF.round(Units.toDisplay(p.weightKg, p.units), 1) : '';
+            const gw = p.goalWeightKg ? MF.round(Units.toDisplay(p.goalWeightKg, p.units), 1) : '';
+            const wl = Units.wLabel(p.units);
+            return `
+              <h1>Height &amp; weight</h1>
+              <p class="lead">Your starting weight becomes the first point on your progress graph.</p>
+              <div class="segmented" style="margin-bottom:1.25rem" role="group" aria-label="Units">
+                <button type="button" data-units="imperial" class="${!metric ? 'active' : ''}">lb / ft</button>
+                <button type="button" data-units="metric" class="${metric ? 'active' : ''}">kg / cm</button>
+              </div>
+              <label>Height</label>
+              ${metric
+                ? `<div class="field input-unit" style="max-width:200px"><input id="hcm" type="number" inputmode="decimal" value="${p.heightCm ? Math.round(p.heightCm) : ''}" aria-label="Height in centimetres"><span>cm</span></div>`
+                : `<div class="form-row field" style="max-width:260px">
+                     <div class="input-unit"><input id="hft" type="number" inputmode="numeric" value="${h.ft}" aria-label="Feet"><span>ft</span></div>
+                     <div class="input-unit"><input id="hin" type="number" inputmode="numeric" value="${h.in}" aria-label="Inches"><span>in</span></div>
+                   </div>`}
+              <div class="form-row" style="max-width:420px">
+                <div class="field"><label for="w">Current weight</label><div class="input-unit"><input id="w" type="number" inputmode="decimal" step="0.1" value="${w}"><span>${wl}</span></div></div>
+                <div class="field"><label for="gw">Goal weight <span class="muted">(optional)</span></label><div class="input-unit"><input id="gw" type="number" inputmode="decimal" step="0.1" value="${gw}"><span>${wl}</span></div></div>
+              </div>`;
+          },
+          bind: () => {
+            $$('[data-units]').forEach(b => b.addEventListener('click', () => {
+              collectBody();
+              p.units = b.dataset.units;
+              render();
+            }));
+          },
+          collect: () => collectBody(),
+          validate: () => {
+            if (!(p.heightCm >= 120 && p.heightCm <= 230)) return 'Enter a valid height.';
+            if (!(p.weightKg >= 30 && p.weightKg <= 300)) return 'Enter a valid weight.';
+            return '';
+          }
+        },
+        {
+          id: 'activity',
+          render: () => `
+            <h1>How active are you?</h1>
+            <p class="lead">Count both your job and your workouts. When unsure, pick the lower one.</p>
+            <div class="options" data-group="activity">
+              ${Object.entries(ACTIVITY).map(([k, a]) => `
+                <button type="button" class="option ${p.activity === k ? 'selected' : ''}" data-value="${k}">
+                  <span class="emoji">${a.emoji}</span><span><strong>${a.label}</strong><span class="desc">${a.desc}</span></span>
+                </button>`).join('')}
+            </div>`,
+          bind: () => bindOptions('activity'),
+          validate: () => !p.activity ? 'Choose your activity level.' : ''
+        },
+        {
+          id: 'goal',
+          render: () => `
+            <h1>What's your goal?</h1>
+            <p class="lead">You can change this at any time in Settings.</p>
+            <div class="options" data-group="goal">
+              ${Object.entries(GOALS).map(([k, g]) => `
+                <button type="button" class="option ${p.goal === k ? 'selected' : ''}" data-value="${k}">
+                  <span class="emoji">${g.emoji}</span><span><strong>${g.label}</strong><span class="desc">${g.desc}</span></span>
+                </button>`).join('')}
+            </div>`,
+          bind: () => bindOptions('goal'),
+          validate: () => !p.goal ? 'Choose a goal.' : ''
+        },
+        {
+          id: 'plan',
+          render: () => {
+            const plan = calcPlan(p);
+            return `
+              <h1>Your daily plan</h1>
+              <p class="lead">Based on ${esc(GOALS[p.goal].label.toLowerCase())} with a ${esc(ACTIVITY[p.activity].label.toLowerCase())} lifestyle.</p>
+              <div class="plan-total">
+                <div class="big">${fmtN(plan.calories)}</div>
+                <div class="muted">calories per day</div>
+              </div>
+              <div class="grid grid-3" style="gap:.75rem">
+                <div class="stat"><div class="label"><span class="dot protein" style="display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:5px"></span>Protein</div><div class="value">${plan.protein}<small> g</small></div></div>
+                <div class="stat"><div class="label"><span class="dot carbs" style="display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:5px"></span>Carbs</div><div class="value">${plan.carbs}<small> g</small></div></div>
+                <div class="stat"><div class="label"><span class="dot fat" style="display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:5px"></span>Fat</div><div class="value">${plan.fat}<small> g</small></div></div>
+              </div>
+              <details style="margin-top:1.25rem">
+                <summary class="muted small" style="cursor:pointer">How was this worked out?</summary>
+                <p class="muted small" style="margin-top:.6rem">Your body burns about <b>${fmtN(plan.bmr)}</b> calories at rest (Mifflin-St Jeor equation), or about <b>${fmtN(plan.tdee)}</b> with your activity level.
+                ${GOALS[p.goal].adjust ? `We ${GOALS[p.goal].adjust < 0 ? 'took away' : 'added'} ${Math.abs(GOALS[p.goal].adjust)} calories for your goal. ` : ''}
+                Protein is set to support muscle, fat is 25% of calories, and carbs make up the rest. These are estimates: adjust them in Settings if your weight trend says otherwise after 2–3 weeks.</p>
+              </details>`;
+          }
+        },
+        {
+          id: 'tour-meals', tour: true,
+          render: () => `
+            <h1>🥗 Logging meals</h1>
+            <p class="lead">Every meal and snack you log counts toward today's protein, carbs and fat.</p>
+            <div class="tour-visual">
+              ${MF.macroBar('Protein', 'protein', 95, 160, 'g')}
+              ${MF.macroBar('Carbs', 'carbs', 140, 220, 'g')}
+              ${MF.macroBar('Fat', 'fat', 38, 65, 'g')}
+            </div>
+            <ul class="tour-steps">
+              <li><div>Open <strong>Meals</strong> and choose breakfast, lunch, dinner or snack.</div></li>
+              <li><div>Enter the food and its grams of protein, carbs and fat. Calories are calculated for you.</div></li>
+              <li><div>Next time, tap a <strong>recent food</strong> to add it in one click, or <strong>copy yesterday</strong> to repeat a whole day.</div></li>
+            </ul>`
+        },
+        {
+          id: 'tour-weight', tour: true,
+          render: () => `
+            <h1>⚖️ Tracking your weight</h1>
+            <p class="lead">Weigh in a few times a week, ideally in the morning before eating.</p>
+            <div class="tour-visual">
+              <svg viewBox="0 0 300 90" style="width:100%;height:auto" aria-hidden="true">
+                <line x1="0" y1="80" x2="300" y2="80" stroke="#2a303a"/>
+                <polyline fill="none" stroke="#4ade80" stroke-width="2" stroke-linejoin="round" points="5,20 45,26 85,24 125,38 165,42 205,50 245,56 295,64"/>
+                <circle cx="295" cy="64" r="4" fill="#4ade80" stroke="#161a20" stroke-width="2"/>
+              </svg>
+            </div>
+            <ul class="tour-steps">
+              <li><div>Log a weigh-in on the <strong>Weight</strong> page or straight from the dashboard.</div></li>
+              <li><div>The graph shows your progress over 1 month, 3 months, a year or all time.</div></li>
+              <li><div>Watch the <strong>7-day average</strong>: daily weight jumps around, the trend is what matters.</div></li>
+            </ul>`
+        },
+        {
+          id: 'tour-training', tour: true,
+          render: () => `
+            <h1>🏋️ Tracking training</h1>
+            <p class="lead">Build your routines once, then logging a workout takes seconds.</p>
+            <ul class="tour-steps">
+              <li><div><strong>Routines:</strong> create workouts like "Push", "Pull" or "Legs" with exercises, sets and reps.</div></li>
+              <li><div><strong>Schedule:</strong> assign a routine (or rest) to each day of the week to set up your split.</div></li>
+              <li><div><strong>Log:</strong> today's workout opens automatically with last session's weights and reps filled in, so you only change what's new.</div></li>
+              <li><div><strong>Feeling ill?</strong> Log a mild or severe sickness and how long it lasts on the <strong>Health</strong> page, so gaps in training make sense later.</div></li>
+            </ul>`
+        },
+        {
+          id: 'tour-data', tour: true,
+          render: () => `
+            <h1>📊 Where to see your progress</h1>
+            <p class="lead">Everything you log is saved to your profile.</p>
+            <ul class="tour-steps">
+              <li><div><strong>Dashboard:</strong> today at a glance, with macros left, latest weight, today's workout and quick logging.</div></li>
+              <li><div><strong>Calendar:</strong> every day's meals, weigh-ins, workouts and sick days on one monthly view. Click a day for details.</div></li>
+              <li><div><strong>Weight graph</strong> and <strong>training history</strong> show how you're trending over time.</div></li>
+              <li><div><strong>Settings:</strong> update your details, adjust your plan, back up your data, or replay this tour.</div></li>
+            </ul>
+            <div class="banner info" style="margin:1.25rem 0 0"><span class="icon">✅</span><div>You're all set. Let's go to your dashboard.</div></div>`
+        }
+      ];
+
+      const active = tourOnly ? steps.filter(s => s.tour) : steps;
+      let index = 0;
+
+      function bindOptions(group) {
+        $$('[data-group="' + group + '"] .option').forEach(btn => btn.addEventListener('click', () => {
+          p[group] = btn.dataset.value;
+          $$('[data-group="' + group + '"] .option').forEach(b => b.classList.toggle('selected', b === btn));
+          $('#error').textContent = '';
+        }));
+      }
+
+      function collectBody() {
+        if (p.units === 'metric') {
+          const cm = num($('#hcm') && $('#hcm').value);
+          p.heightCm = cm || null;
+        } else {
+          const ft = num($('#hft') && $('#hft').value), inch = num($('#hin') && $('#hin').value);
+          p.heightCm = ft || inch ? Units.ftInToCm(ft, inch) : null;
+        }
+        const w = num($('#w') && $('#w').value), gw = num($('#gw') && $('#gw').value);
+        p.weightKg = w ? Units.toKg(w, p.units) : null;
+        p.goalWeightKg = gw ? Units.toKg(gw, p.units) : null;
+      }
+
+      function render() {
+        const step = active[index];
+        $('#step').innerHTML = step.render();
+        if (step.bind) step.bind();
+        $('#error').textContent = '';
+        $('#bar').style.width = ((index + 1) / active.length) * 100 + '%';
+        $('#count').textContent = 'Step ' + (index + 1) + ' of ' + active.length;
+        $('#back').style.visibility = index === 0 ? 'hidden' : 'visible';
+        $('#next').textContent = index === active.length - 1 ? 'Go to dashboard' : step.id === 'plan' ? 'Looks good' : 'Continue';
+        $('#skip').hidden = !step.tour || index === active.length - 1;
+        const first = $('#step input, #step .option');
+        if (first && first.tagName === 'INPUT') first.focus();
+      }
+
+      function savePlan() {
+        const plan = calcPlan(p);
+        Store.update(d => {
+          d.profile = { sex: p.sex, age: p.age, heightCm: p.heightCm, weightKg: p.weightKg, goalWeightKg: p.goalWeightKg, activity: p.activity, goal: p.goal, units: p.units };
+          if (!d.targets || !d.targets.custom) d.targets = { calories: plan.calories, protein: plan.protein, carbs: plan.carbs, fat: plan.fat, custom: false };
+          const today = Dates.today();
+          const existing = d.weights.find(w => w.date === today);
+          if (existing) existing.kg = p.weightKg; else d.weights.push({ id: Store.uid(), date: today, kg: p.weightKg });
+        });
+      }
+
+      function finish() {
+        Store.update(d => { d.onboarded = true; });
+        location.href = 'dashboard.html';
+      }
+
+      $('#next').addEventListener('click', () => {
+        const step = active[index];
+        if (step.collect) step.collect();
+        const err = step.validate ? step.validate() : '';
+        if (err) { $('#error').textContent = err; return; }
+        if (active[index + 1] && active[index + 1].id === 'plan') savePlan();
+        if (step.id === 'plan') savePlan();
+        if (index === active.length - 1) return finish();
+        index++;
+        render();
+        window.scrollTo(0, 0);
+      });
+      $('#back').addEventListener('click', () => {
+        const step = active[index];
+        if (step.collect) step.collect();
+        if (index > 0) { index--; render(); }
+      });
+      $('#skip').addEventListener('click', finish);
+      document.addEventListener('keydown', e => {
+        if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); $('#next').click(); }
+      });
+
+      render();
+    })();
+  </script>
+</body>
+</html>

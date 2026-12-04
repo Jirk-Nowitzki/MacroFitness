@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <title>Calendar · MacroFitness</title>
+  <link rel="stylesheet" href="css/app.css">
+  <style>
+    .cal-layout { display: grid; grid-template-columns: minmax(0, 2.2fr) minmax(280px, 1fr); gap: 1.25rem; align-items: start; }
+    @media (max-width: 960px) { .cal-layout { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="container">
+      <div class="page-head">
+        <div>
+          <h1>Calendar</h1>
+          <p>All your meals, weigh-ins, workouts and sick days in one place. Select a day for details.</p>
+        </div>
+      </div>
+
+      <div class="cal-layout">
+        <section class="card">
+          <div class="cal-head">
+            <button class="btn btn-sm" id="prev" aria-label="Previous month">←</button>
+            <h2 id="month" aria-live="polite"></h2>
+            <button class="btn btn-sm" id="next" aria-label="Next month">→</button>
+            <span class="spacer"></span>
+            <button class="btn btn-sm" id="this">This month</button>
+          </div>
+          <div class="cal-grid" id="grid"></div>
+          <div class="cal-legend">
+            <span><span class="swatch" style="background:var(--accent)"></span>🍽 Calories eaten</span>
+            <span><span class="swatch" style="background:var(--carbs)"></span>⚖ Weigh-in</span>
+            <span><span class="swatch" style="background:var(--fat)"></span>🏋 Workout</span>
+            <span><span class="swatch" style="background:var(--warn)"></span>Mild sickness</span>
+            <span><span class="swatch" style="background:var(--danger)"></span>Severe sickness</span>
+          </div>
+        </section>
+
+        <section class="card" id="detail"></section>
+      </div>
+
+      <section class="card" style="margin-top:1.25rem">
+        <h2>Month summary</h2>
+        <div class="grid grid-4" id="summary"></div>
+      </section>
+    </div>
+  </main>
+
+  <script src="js/core.js"></script>
+  <script>
+    (function () {
+      if (!MF.initPage('calendar')) return;
+      const { Store, Dates, Units, esc, $, fmtN, dayTotals, sicknessOn, macroBar } = MF;
+
+      const start = Dates.isValid(MF.query('date')) ? MF.query('date') : Dates.today();
+      let selected = start;
+      let view = Dates.parse(start); view.setDate(1);
+
+      function render() {
+        const d = Store.data();
+        const u = d.profile.units, wl = Units.wLabel(u);
+        const today = Dates.today();
+        const y = view.getFullYear(), m = view.getMonth();
+        $('#month').textContent = view.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+
+        const first = new Date(y, m, 1);
+        const offset = (first.getDay() + 6) % 7; // Monday first
+        const gridStart = Dates.addDays(Dates.key(first), -offset);
+        const daysInMonth = new Date(y, m + 1, 0).getDate();
+        const cells = Math.ceil((offset + daysInMonth) / 7) * 7;
+
+        let html = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(n => '<div class="cal-dow">' + n + '</div>').join('');
+        for (let i = 0; i < cells; i++) {
+          const k = Dates.addDays(gridStart, i);
+          const inMonth = Dates.parse(k).getMonth() === m;
+          const t = dayTotals(d, k);
+          const w = d.weights.find(x => x.date === k);
+          const sessions = d.sessions.filter(x => x.date === k);
+          const ill = sicknessOn(d, k)[0];
+          const cls = ['cal-day', inMonth ? '' : 'other', k === today ? 'today' : '', k === selected ? 'selected' : '', ill ? 'sick-' + ill.severity : ''].join(' ');
+          const labels = [];
+          if (t.count) labels.push(fmtN(t.calories) + ' kcal');
+          if (w) labels.push('weigh-in ' + fmtN(Units.toDisplay(w.kg, u), 1) + ' ' + wl);
+          sessions.forEach(s => labels.push('workout ' + s.routineName));
+          if (ill) labels.push(ill.severity + ' sickness');
+          html += '<button class="' + cls + '" data-date="' + k + '" aria-pressed="' + (k === selected) + '" aria-label="' + esc(Dates.fmtLong(k) + (labels.length ? ': ' + labels.join(', ') : '')) + '">' +
+            '<span class="num">' + Dates.parse(k).getDate() + '</span>' +
+            (ill ? '<span class="cal-tag sick-' + ill.severity + '">' + (ill.severity === 'severe' ? '🤒 Severe' : '🤧 Mild') + '</span>' : '') +
+            (t.count ? '<span class="cal-tag t-meal">🍽 ' + fmtN(t.calories) + '</span>' : '') +
+            (w ? '<span class="cal-tag t-weight">⚖ ' + fmtN(Units.toDisplay(w.kg, u), 1) + '</span>' : '') +
+            sessions.map(s => '<span class="cal-tag t-train">🏋 ' + esc(s.routineName) + '</span>').join('') +
+            '</button>';
+        }
+        $('#grid').innerHTML = html;
+        renderDetail(d);
+        renderSummary(d, y, m, daysInMonth);
+      }
+
+      function renderDetail(d) {
+        const u = d.profile.units, wl = Units.wLabel(u);
+        const k = selected;
+        const t = dayTotals(d, k);
+        const meals = d.meals.filter(x => x.date === k);
+        const w = d.weights.find(x => x.date === k);
+        const sessions = d.sessions.filter(x => x.date === k);
+        const ill = sicknessOn(d, k);
+        const routine = d.routines.find(r => r.id === d.schedule[Dates.parse(k).getDay()]);
+        const isFuture = k > Dates.today();
+
+        let html = '<h2>' + esc(Dates.fmt(k, { weekday: 'long', month: 'long', day: 'numeric' })) + '</h2>';
+        if (ill.length) html += ill.map(s => '<div class="banner ' + s.severity + '" style="padding:.7rem .9rem"><span class="icon">' + (s.severity === 'severe' ? '🤒' : '🤧') + '</span><div class="small"><strong>' +
+          (s.severity === 'severe' ? 'Severe' : 'Mild') + ' sickness</strong>: day ' + (Dates.diffDays(s.start, k) + 1) + ' of ' + s.days + (s.notes ? '<br>' + esc(s.notes) : '') + '</div></div>').join('');
+
+        html += '<h3 style="margin-top:.5rem">🍽 Nutrition</h3>' + (meals.length
+          ? macroBar('Calories', 'cal', t.calories, d.targets.calories, 'kcal') + macroBar('Protein', 'protein', t.protein, d.targets.protein, 'g') +
+            macroBar('Carbs', 'carbs', t.carbs, d.targets.carbs, 'g') + macroBar('Fat', 'fat', t.fat, d.targets.fat, 'g') +
+            '<p class="muted small" style="margin-top:.5rem">' + meals.map(x => esc(x.name)).join(' · ') + '</p>'
+          : '<p class="muted small">No meals logged.</p>') +
+          '<a class="small" href="meals.html?date=' + k + '">' + (meals.length ? 'Edit meals' : 'Log meals') + ' for this day →</a>';
+
+        html += '<h3 style="margin-top:1.25rem">⚖ Weight</h3>' + (w ? '<p>' + Units.fmtW(w.kg, u) + '</p>' : '<p class="muted small">No weigh-in.</p>');
+
+        html += '<h3 style="margin-top:1.25rem">🏋 Training</h3>' + (sessions.length
+          ? sessions.map(s => '<p><strong>' + esc(s.routineName) + '</strong></p><ul class="list">' + s.exercises.map(e =>
+              '<li class="small"><span class="grow">' + esc(e.name) + '</span><span class="muted">' + e.sets.map(x => fmtN(Units.liftDisplay(x.kg, u), 1) + '×' + x.reps).join(', ') + '</span></li>').join('') + '</ul>').join('')
+          : '<p class="muted small">' + (routine ? (isFuture ? 'Scheduled: ' : 'Scheduled but not logged: ') + esc(routine.name) : 'Rest day.') + '</p>') +
+          (isFuture ? '' : '<a class="small" href="training.html?date=' + k + '">' + (sessions.length ? 'Edit workout' : 'Log a workout') + ' for this day →</a>');
+
+        $('#detail').innerHTML = html;
+      }
+
+      function renderSummary(d, y, m, days) {
+        const prefix = y + '-' + String(m + 1).padStart(2, '0');
+        const mealDays = new Set(d.meals.filter(x => x.date.startsWith(prefix)).map(x => x.date));
+        let calSum = 0;
+        mealDays.forEach(k => { calSum += dayTotals(d, k).calories; });
+        const workouts = d.sessions.filter(x => x.date.startsWith(prefix)).length;
+        let sickDays = 0;
+        for (let i = 1; i <= days; i++) if (sicknessOn(d, prefix + '-' + String(i).padStart(2, '0')).length) sickDays++;
+        const ws = MF.sortedWeights(d).filter(x => x.date.startsWith(prefix));
+        const change = ws.length > 1 ? Units.toDisplay(ws[ws.length - 1].kg - ws[0].kg, d.profile.units) : null;
+        $('#summary').innerHTML = [
+          ['Days logged', mealDays.size + '<small> / ' + days + '</small>', 'days with meals'],
+          ['Avg calories', mealDays.size ? fmtN(calSum / mealDays.size) : '–', 'target ' + fmtN(d.targets.calories)],
+          ['Workouts', workouts, sickDays ? sickDays + ' sick day' + (sickDays === 1 ? '' : 's') + ' this month' : 'no sick days'],
+          ['Weight change', change == null ? '–' : MF.signed(change) + '<small> ' + Units.wLabel(d.profile.units) + '</small>', ws.length + ' weigh-ins']
+        ].map(s => '<div class="stat"><div class="label">' + s[0] + '</div><div class="value">' + s[1] + '</div><div class="delta">' + s[2] + '</div></div>').join('');
+      }
+
+      $('#grid').addEventListener('click', e => {
+        const b = e.target.closest('[data-date]');
+        if (!b) return;
+        selected = b.dataset.date;
+        const sd = Dates.parse(selected);
+        if (sd.getMonth() !== view.getMonth()) { view = new Date(sd.getFullYear(), sd.getMonth(), 1); }
+        render();
+        if (window.innerWidth < 960) $('#detail').scrollIntoView({ behavior: 'smooth' });
+      });
+      $('#prev').addEventListener('click', () => { view.setMonth(view.getMonth() - 1); render(); });
+      $('#next').addEventListener('click', () => { view.setMonth(view.getMonth() + 1); render(); });
+      $('#this').addEventListener('click', () => { view = new Date(); view.setDate(1); selected = Dates.today(); render(); });
+
+      render();
+    })();
+  </script>
+</body>
+</html>

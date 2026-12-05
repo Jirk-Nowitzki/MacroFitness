@@ -173,6 +173,14 @@ textarea { resize: vertical; min-height: 70px; }
 .segmented button:hover { color: var(--text); }
 .segmented button.active { background: var(--surface-3); color: var(--text); }
 
+/* AI food estimate (meals page) */
+.ai-result { margin-top: 1rem; padding: 1rem; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-2); }
+.ai-result p + p { margin-top: .25rem; }
+.ai-result a { overflow-wrap: anywhere; }
+.card h2 .segmented { font-weight: 400; }
+.card h2:has(.segmented) { flex-wrap: wrap; }
+[hidden] { display: none !important; }
+
 /* Option cards (onboarding choices) */
 .options { display: grid; gap: .75rem; }
 .option {

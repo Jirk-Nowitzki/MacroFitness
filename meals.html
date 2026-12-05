@@ -26,19 +26,46 @@
       <div class="grid grid-2">
         <div class="stack">
           <section class="card">
-            <h2>Add food</h2>
+            <h2>Add food <span class="spacer"></span>
+              <span class="segmented" role="group" aria-label="How to add food">
+                <button type="button" data-mode="manual" class="active" aria-pressed="true">Enter manually</button>
+                <button type="button" data-mode="ai" aria-pressed="false">Estimate with AI</button>
+              </span>
+            </h2>
+
+            <div class="field" style="max-width:220px">
+              <label for="type">Meal</label>
+              <select id="type">
+                <option value="breakfast">Breakfast</option>
+                <option value="lunch">Lunch</option>
+                <option value="dinner">Dinner</option>
+                <option value="snack">Snack</option>
+              </select>
+            </div>
+
+            <form id="ai" hidden>
+              <p class="muted small" style="margin-bottom:.75rem">Type an amount and a food. AI looks it up in nutrition sources such as USDA and estimates the calories and macros. Check the result before adding it.</p>
+              <div class="form-row">
+                <div class="field"><label for="ai-qty">Amount</label><input id="ai-qty" type="number" inputmode="decimal" min="0.1" max="10000" step="any" value="1" required></div>
+                <div class="field"><label for="ai-unit">Unit</label>
+                  <select id="ai-unit">
+                    <option value="count">items</option>
+                    <option value="oz">oz</option>
+                    <option value="g">g</option>
+                  </select>
+                </div>
+                <div class="field" style="grid-column:span 2"><label for="ai-food">Food</label><input id="ai-food" required maxlength="120" placeholder="e.g. banana, Big Mac, cooked white rice" autocomplete="off"></div>
+              </div>
+              <div class="row between">
+                <span class="muted small" id="ai-status" role="status" aria-live="polite"></span>
+                <button class="btn btn-primary" type="submit" id="ai-go">Estimate</button>
+              </div>
+              <div id="ai-result" class="ai-result" hidden></div>
+            </form>
+
             <form id="add">
               <div class="form-row">
                 <div class="field">
-                  <label for="type">Meal</label>
-                  <select id="type">
-                    <option value="breakfast">Breakfast</option>
-                    <option value="lunch">Lunch</option>
-                    <option value="dinner">Dinner</option>
-                    <option value="snack">Snack</option>
-                  </select>
-                </div>
-                <div class="field" style="grid-column:span 2">
                   <label for="name">Food</label>
                   <input id="name" required maxlength="80" placeholder="e.g. Chicken &amp; rice" list="food-names" autocomplete="off">
                   <datalist id="food-names"></datalist>
@@ -202,6 +229,84 @@
         items.forEach(m => addMeal(m));
         MF.toast('Copied ' + items.length + ' item' + (items.length === 1 ? '' : 's') + ' from ' + Dates.fmt(prev));
         render();
+      });
+
+      // ---- Add food: manual entry or AI estimate ----
+      function setMode(mode) {
+        document.querySelectorAll('[data-mode]').forEach(b => {
+          const on = b.dataset.mode === mode;
+          b.classList.toggle('active', on); b.setAttribute('aria-pressed', on);
+        });
+        $('#ai').hidden = mode !== 'ai';
+        $('#add').hidden = mode !== 'manual';
+        (mode === 'ai' ? $('#ai-food') : $('#name')).focus();
+      }
+      document.querySelectorAll('[data-mode]').forEach(b => b.addEventListener('click', () => setMode(b.dataset.mode)));
+
+      let estimate = null;
+      $('#ai').addEventListener('submit', async e => {
+        e.preventDefault();
+        const quantity = num($('#ai-qty').value), unit = $('#ai-unit').value, food = $('#ai-food').value.trim();
+        if (!(quantity > 0)) return MF.toast('Enter an amount greater than 0');
+        if (!food) return;
+        $('#ai-go').disabled = true;
+        $('#ai-status').textContent = 'Looking it up… this can take 10–30 seconds.';
+        $('#ai-result').hidden = true; estimate = null;
+        try {
+          const { data } = await Store.client.auth.getSession();
+          const token = data && data.session && data.session.access_token;
+          const res = await fetch('/api/estimate', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + (token || '') },
+            body: JSON.stringify({ quantity, unit, food }),
+          });
+          let body = null;
+          try { body = await res.json(); } catch (_) { /* not JSON */ }
+          if (!res.ok || !body || body.error) throw new Error((body && body.error) || (res.status === 404 ? 'AI estimates are not available on this site yet.' : 'Estimate failed. Try again.'));
+          estimate = body;
+          $('#ai-status').textContent = '';
+          showEstimate(body);
+        } catch (err) {
+          $('#ai-status').textContent = err.message && err.message !== 'Failed to fetch' ? err.message : 'Could not reach the server. Check your connection.';
+        } finally {
+          $('#ai-go').disabled = false;
+        }
+      });
+
+      function showEstimate(r) {
+        const conf = { high: 'High confidence', medium: 'Medium confidence', low: 'Low confidence: check the label if you can' }[r.confidence];
+        $('#ai-result').innerHTML =
+          '<div class="row between"><b>' + esc(r.name) + '</b><span class="pill">' + fmtN(r.calories) + ' kcal</span></div>' +
+          '<div class="macro-pills" style="margin:.5rem 0">' +
+            '<span class="pill"><span class="dot protein"></span><b>' + fmtN(r.protein, 1) + 'g</b> P</span>' +
+            '<span class="pill"><span class="dot carbs"></span><b>' + fmtN(r.carbs, 1) + 'g</b> C</span>' +
+            '<span class="pill"><span class="dot fat"></span><b>' + fmtN(r.fat, 1) + 'g</b> F</span></div>' +
+          (r.assumptions ? '<p class="small muted">' + esc(r.assumptions) + '</p>' : '') +
+          '<p class="small muted">' + esc(conf) + '</p>' +
+          (r.sources.length
+            ? '<p class="small" style="margin-top:.5rem">Sources: ' + r.sources.map(s => '<a href="' + esc(s.url) + '" target="_blank" rel="noopener noreferrer">' + esc(s.title) + '</a>').join(' · ') + '</p>'
+            : '<p class="small muted" style="margin-top:.5rem">No sources were found; this is a general estimate.</p>') +
+          '<div class="row" style="justify-content:flex-end;margin-top:.75rem">' +
+            '<button type="button" class="btn btn-sm" id="ai-edit">Edit before adding</button>' +
+            '<button type="button" class="btn btn-primary btn-sm" id="ai-add">Add to log</button></div>';
+        $('#ai-result').hidden = false;
+      }
+
+      $('#ai-result').addEventListener('click', e => {
+        if (!estimate) return;
+        const r = estimate;
+        if (e.target.id === 'ai-add') {
+          addMeal({ type: $('#type').value, name: r.name || $('#ai-food').value.trim(), calories: r.calories, protein: r.protein, carbs: r.carbs, fat: r.fat });
+          MF.toast('Added ' + (r.name || 'food'));
+          $('#ai-result').hidden = true; estimate = null; $('#ai-food').value = ''; $('#ai-qty').value = 1;
+          render(); $('#ai-food').focus();
+        } else if (e.target.id === 'ai-edit') {
+          $('#name').value = r.name || $('#ai-food').value.trim();
+          $('#calories').value = r.calories; $('#protein').value = r.protein; $('#carbs').value = r.carbs; $('#fat').value = r.fat;
+          updateKcal();
+          $('#ai-result').hidden = true; estimate = null;
+          setMode('manual');
+        }
       });
 
       function setDate(k) { date = k; history.replaceState(null, '', '?date=' + k); render(); }

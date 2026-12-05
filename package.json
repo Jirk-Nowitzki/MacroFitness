@@ -1,0 +1,12 @@
+{
+  "name": "macrofitness",
+  "private": true,
+  "type": "module",
+  "description": "MacroFitness site and its Cloudflare Worker (AI macro estimates).",
+  "scripts": {
+    "deploy": "wrangler deploy"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.17.0"
+  }
+}

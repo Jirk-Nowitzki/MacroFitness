@@ -1,12 +1,19 @@
 {
-  // Cloudflare Workers config: serves this folder as a static site.
+  // Cloudflare Workers config: serves this folder as a static site, plus the
+  // small Worker in worker/index.js for /api/* (AI macro estimates).
+  // The Anthropic API key is a Worker secret (ANTHROPIC_API_KEY), set in the
+  // Cloudflare dashboard, never in this file.
   "name": "macrofitness",
+  "main": "worker/index.js",
   "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
   "observability": {
     "enabled": true
   },
   "assets": {
     "directory": ".",
-    "not_found_handling": "404-page"
+    "binding": "ASSETS",
+    "not_found_handling": "404-page",
+    "run_worker_first": ["/api/*"]
   }
 }

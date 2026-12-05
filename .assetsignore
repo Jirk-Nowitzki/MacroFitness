@@ -8,3 +8,6 @@ docs
 node_modules
 .wrangler
 supabase
+worker
+package.json
+package-lock.json

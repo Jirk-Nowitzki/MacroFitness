@@ -1,12 +1,12 @@
 {
   // Cloudflare Workers config: serves this folder as a static site, plus the
-  // small Worker in worker/index.js for /api/* (AI macro estimates).
-  // The Anthropic API key is a Worker secret (ANTHROPIC_API_KEY), set in the
-  // Cloudflare dashboard, never in this file.
+  // small Worker in worker/index.js for /api/* (food search using the free
+  // USDA FoodData Central database).
+  // The USDA key is a Worker secret (USDA_API_KEY) set in the Cloudflare
+  // dashboard, never in this file.
   "name": "macrofitness",
   "main": "worker/index.js",
   "compatibility_date": "2026-12-01",
-  "compatibility_flags": ["nodejs_compat"],
   "observability": {
     "enabled": true
   },

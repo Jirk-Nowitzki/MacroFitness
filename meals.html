@@ -29,7 +29,7 @@
             <h2>Add food <span class="spacer"></span>
               <span class="segmented" role="group" aria-label="How to add food">
                 <button type="button" data-mode="manual" class="active" aria-pressed="true">Enter manually</button>
-                <button type="button" data-mode="ai" aria-pressed="false">Estimate with AI</button>
+                <button type="button" data-mode="search" aria-pressed="false">Search foods</button>
               </span>
             </h2>
 
@@ -43,25 +43,16 @@
               </select>
             </div>
 
-            <form id="ai" hidden>
-              <p class="muted small" style="margin-bottom:.75rem">Type an amount and a food. AI looks it up in nutrition sources such as USDA and estimates the calories and macros. Check the result before adding it.</p>
-              <div class="form-row">
-                <div class="field"><label for="ai-qty">Amount</label><input id="ai-qty" type="number" inputmode="decimal" min="0.1" max="10000" step="any" value="1" required></div>
-                <div class="field"><label for="ai-unit">Unit</label>
-                  <select id="ai-unit">
-                    <option value="count">items</option>
-                    <option value="oz">oz</option>
-                    <option value="g">g</option>
-                  </select>
-                </div>
-                <div class="field" style="grid-column:span 2"><label for="ai-food">Food</label><input id="ai-food" required maxlength="120" placeholder="e.g. banana, Big Mac, cooked white rice" autocomplete="off"></div>
-              </div>
-              <div class="row between">
-                <span class="muted small" id="ai-status" role="status" aria-live="polite"></span>
-                <button class="btn btn-primary" type="submit" id="ai-go">Estimate</button>
-              </div>
-              <div id="ai-result" class="ai-result" hidden></div>
-            </form>
+            <div id="search" hidden>
+              <form id="search-form" class="row" style="gap:.5rem;flex-wrap:nowrap">
+                <label for="q" class="sr-only">Food to search for</label>
+                <input id="q" type="search" required minlength="2" maxlength="100" placeholder="e.g. banana, cooked rice, Big Mac" autocomplete="off" style="flex:1">
+                <button class="btn btn-primary" type="submit" id="q-go">Search</button>
+              </form>
+              <p class="muted small" id="search-status" role="status" aria-live="polite" style="margin-top:.6rem">Search the USDA FoodData Central nutrition database, pick the food, then choose how much you had.</p>
+              <ul class="food-results" id="results"></ul>
+              <div id="picked" class="food-picked" hidden></div>
+            </div>
 
             <form id="add">
               <div class="form-row">
@@ -231,80 +222,137 @@
         render();
       });
 
-      // ---- Add food: manual entry or AI estimate ----
+      // ---- Add food: manual entry or USDA food search ----
       function setMode(mode) {
         document.querySelectorAll('[data-mode]').forEach(b => {
           const on = b.dataset.mode === mode;
           b.classList.toggle('active', on); b.setAttribute('aria-pressed', on);
         });
-        $('#ai').hidden = mode !== 'ai';
+        $('#search').hidden = mode !== 'search';
         $('#add').hidden = mode !== 'manual';
-        (mode === 'ai' ? $('#ai-food') : $('#name')).focus();
+        (mode === 'search' ? $('#q') : $('#name')).focus();
       }
       document.querySelectorAll('[data-mode]').forEach(b => b.addEventListener('click', () => setMode(b.dataset.mode)));
 
-      let estimate = null;
-      $('#ai').addEventListener('submit', async e => {
+      async function api(path) {
+        const { data } = await Store.client.auth.getSession();
+        const token = data && data.session && data.session.access_token;
+        let res;
+        try { res = await fetch(path, { headers: { Authorization: 'Bearer ' + (token || '') } }); }
+        catch (_) { throw new Error('Could not reach the server. Check your connection.'); }
+        let body = null;
+        try { body = await res.json(); } catch (_) { /* not JSON */ }
+        if (!res.ok || !body || body.error) throw new Error((body && body.error) || (res.status === 404 ? 'Food search is not available on this site yet.' : 'Something went wrong. Try again.'));
+        return body;
+      }
+
+      let results = [], food = null;
+      $('#search-form').addEventListener('submit', async e => {
         e.preventDefault();
-        const quantity = num($('#ai-qty').value), unit = $('#ai-unit').value, food = $('#ai-food').value.trim();
-        if (!(quantity > 0)) return MF.toast('Enter an amount greater than 0');
-        if (!food) return;
-        $('#ai-go').disabled = true;
-        $('#ai-status').textContent = 'Looking it up… this can take 10–30 seconds.';
-        $('#ai-result').hidden = true; estimate = null;
+        const q = $('#q').value.trim();
+        if (q.length < 2) return;
+        $('#q-go').disabled = true; $('#picked').hidden = true; $('#results').innerHTML = '';
+        $('#search-status').textContent = 'Searching…';
         try {
-          const { data } = await Store.client.auth.getSession();
-          const token = data && data.session && data.session.access_token;
-          const res = await fetch('/api/estimate', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + (token || '') },
-            body: JSON.stringify({ quantity, unit, food }),
-          });
-          let body = null;
-          try { body = await res.json(); } catch (_) { /* not JSON */ }
-          if (!res.ok || !body || body.error) throw new Error((body && body.error) || (res.status === 404 ? 'AI estimates are not available on this site yet.' : 'Estimate failed. Try again.'));
-          estimate = body;
-          $('#ai-status').textContent = '';
-          showEstimate(body);
+          results = (await api('/api/foods/search?q=' + encodeURIComponent(q))).foods;
+          $('#search-status').textContent = results.length ? 'Pick the closest match:' : 'No foods found. Try a simpler name, e.g. "chicken breast".';
+          $('#results').innerHTML = results.map((f, i) =>
+            '<li><button type="button" data-food="' + i + '"><span class="grow"><span class="title">' + esc(f.name) + '</span>' +
+            (f.brand ? '<span class="muted small">' + esc(f.brand) + '</span>' : '') + '</span>' +
+            '<span class="muted small nowrap">' + (f.kcalPer100g != null ? fmtN(f.kcalPer100g) + ' kcal/100 g' : '') + '</span>' +
+            (f.type === 'Branded' ? '<span class="tag">Brand</span>' : '') + '</button></li>').join('');
         } catch (err) {
-          $('#ai-status').textContent = err.message && err.message !== 'Failed to fetch' ? err.message : 'Could not reach the server. Check your connection.';
+          $('#search-status').textContent = err.message;
         } finally {
-          $('#ai-go').disabled = false;
+          $('#q-go').disabled = false;
         }
       });
 
-      function showEstimate(r) {
-        const conf = { high: 'High confidence', medium: 'Medium confidence', low: 'Low confidence: check the label if you can' }[r.confidence];
-        $('#ai-result').innerHTML =
-          '<div class="row between"><b>' + esc(r.name) + '</b><span class="pill">' + fmtN(r.calories) + ' kcal</span></div>' +
-          '<div class="macro-pills" style="margin:.5rem 0">' +
-            '<span class="pill"><span class="dot protein"></span><b>' + fmtN(r.protein, 1) + 'g</b> P</span>' +
-            '<span class="pill"><span class="dot carbs"></span><b>' + fmtN(r.carbs, 1) + 'g</b> C</span>' +
-            '<span class="pill"><span class="dot fat"></span><b>' + fmtN(r.fat, 1) + 'g</b> F</span></div>' +
-          (r.assumptions ? '<p class="small muted">' + esc(r.assumptions) + '</p>' : '') +
-          '<p class="small muted">' + esc(conf) + '</p>' +
-          (r.sources.length
-            ? '<p class="small" style="margin-top:.5rem">Sources: ' + r.sources.map(s => '<a href="' + esc(s.url) + '" target="_blank" rel="noopener noreferrer">' + esc(s.title) + '</a>').join(' · ') + '</p>'
-            : '<p class="small muted" style="margin-top:.5rem">No sources were found; this is a general estimate.</p>') +
-          '<div class="row" style="justify-content:flex-end;margin-top:.75rem">' +
-            '<button type="button" class="btn btn-sm" id="ai-edit">Edit before adding</button>' +
-            '<button type="button" class="btn btn-primary btn-sm" id="ai-add">Add to log</button></div>';
-        $('#ai-result').hidden = false;
+      $('#results').addEventListener('click', async e => {
+        const btn = e.target.closest('[data-food]');
+        if (!btn) return;
+        const f = results[+btn.dataset.food];
+        $('#search-status').textContent = 'Loading ' + f.name + '…';
+        try {
+          food = await api('/api/foods/' + encodeURIComponent(f.fdcId));
+          $('#search-status').textContent = '';
+          $('#results').innerHTML = '';
+          showFood();
+        } catch (err) {
+          $('#search-status').textContent = err.message;
+        }
+      });
+
+      // Unit options: each serving size USDA lists, plus oz and grams.
+      function units() {
+        return food.servings.map(s => ({ label: s.label, grams: s.grams, text: s.label + ' (' + fmtN(s.grams, 1) + ' g)' }))
+          .concat([{ label: 'oz', grams: 28.3495, text: 'oz' }, { label: 'g', grams: 1, text: 'g' }]);
       }
 
-      $('#ai-result').addEventListener('click', e => {
-        if (!estimate) return;
-        const r = estimate;
-        if (e.target.id === 'ai-add') {
-          addMeal({ type: $('#type').value, name: r.name || $('#ai-food').value.trim(), calories: r.calories, protein: r.protein, carbs: r.carbs, fat: r.fat });
-          MF.toast('Added ' + (r.name || 'food'));
-          $('#ai-result').hidden = true; estimate = null; $('#ai-food').value = ''; $('#ai-qty').value = 1;
-          render(); $('#ai-food').focus();
-        } else if (e.target.id === 'ai-edit') {
-          $('#name').value = r.name || $('#ai-food').value.trim();
+      function showFood() {
+        const u = units();
+        $('#picked').innerHTML =
+          '<div class="row between" style="align-items:flex-start"><div><b>' + esc(food.name) + '</b>' +
+          (food.brand ? '<div class="muted small">' + esc(food.brand) + '</div>' : '') + '</div>' +
+          '<button type="button" class="btn btn-sm" id="pick-back">← Results</button></div>' +
+          '<div class="form-row" style="margin-top:.75rem">' +
+            '<div class="field"><label for="pick-qty">Amount</label><input id="pick-qty" type="number" inputmode="decimal" min="0" step="any" value="' + (food.servings.length ? 1 : 100) + '"></div>' +
+            '<div class="field" style="grid-column:span 2"><label for="pick-unit">Unit</label><select id="pick-unit">' +
+              u.map((x, i) => '<option value="' + i + '">' + esc(x.text) + '</option>').join('') + '</select></div>' +
+          '</div>' +
+          '<div id="pick-preview"></div>' +
+          '<p class="small muted" style="margin-top:.5rem">Source: <a href="' + esc(food.source) + '" target="_blank" rel="noopener noreferrer">USDA FoodData Central</a> (' + esc(food.dataType) + ')</p>' +
+          '<div class="row" style="justify-content:flex-end;margin-top:.75rem">' +
+            '<button type="button" class="btn btn-sm" id="pick-edit">Edit before adding</button>' +
+            '<button type="button" class="btn btn-primary btn-sm" id="pick-add">Add to log</button></div>';
+        $('#picked').hidden = false;
+        if (!food.servings.length) $('#pick-unit').value = String(u.length - 1); // grams
+        preview();
+      }
+
+      // Calories and macros for the chosen amount, from USDA's values per 100 g.
+      function current() {
+        const qty = num($('#pick-qty').value);
+        const unit = units()[+$('#pick-unit').value];
+        if (!(qty > 0)) return null;
+        const f = qty * unit.grams / 100, v = food.per100g, r1 = n => Math.round(n * 10) / 10;
+        const fmtQty = Math.round(qty * 100) / 100;
+        const amount = unit.label === 'g' || unit.label === 'oz' ? fmtQty + ' ' + unit.label : fmtQty + ' ' + unit.label.replace(/\s*\(.*\)$/, '');
+        return {
+          name: (food.name + ' (' + amount + ')').slice(0, 80),
+          calories: Math.round(v.calories * f), protein: r1(v.protein * f), carbs: r1(v.carbs * f), fat: r1(v.fat * f),
+        };
+      }
+
+      function preview() {
+        const r = current();
+        $('#pick-preview').innerHTML = r
+          ? '<div class="macro-pills"><span class="pill"><b>' + fmtN(r.calories) + '</b> kcal</span>' +
+            '<span class="pill"><span class="dot protein"></span><b>' + fmtN(r.protein, 1) + 'g</b> P</span>' +
+            '<span class="pill"><span class="dot carbs"></span><b>' + fmtN(r.carbs, 1) + 'g</b> C</span>' +
+            '<span class="pill"><span class="dot fat"></span><b>' + fmtN(r.fat, 1) + 'g</b> F</span></div>'
+          : '<p class="small muted">Enter an amount.</p>';
+        $('#pick-add').disabled = $('#pick-edit').disabled = !r;
+      }
+
+      $('#picked').addEventListener('input', e => { if (e.target.id === 'pick-qty' || e.target.id === 'pick-unit') preview(); });
+      $('#picked').addEventListener('click', e => {
+        if (e.target.id === 'pick-back') {
+          $('#picked').hidden = true;
+          $('#search-form').requestSubmit();
+          return;
+        }
+        const r = food && current();
+        if (!r) return;
+        if (e.target.id === 'pick-add') {
+          addMeal(Object.assign({ type: $('#type').value }, r));
+          MF.toast('Added ' + r.name);
+          render();
+          $('#pick-qty').focus();
+        } else if (e.target.id === 'pick-edit') {
+          $('#name').value = r.name;
           $('#calories').value = r.calories; $('#protein').value = r.protein; $('#carbs').value = r.carbs; $('#fat').value = r.fat;
           updateKcal();
-          $('#ai-result').hidden = true; estimate = null;
           setMode('manual');
         }
       });

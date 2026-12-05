@@ -1,8 +1,9 @@
 # MacroFitness
 
-A dark mode fitness and nutrition tracker. Plain HTML, CSS and JavaScript: no
-build step or install. Open `index.html` in a browser, or host the folder on
-any static host such as GitHub Pages.
+A dark mode fitness and nutrition tracker. Plain HTML, CSS and JavaScript with
+no build step, hosted on Cloudflare Workers (`wrangler.jsonc`). A small Worker
+(`worker/index.js`) passes food searches through to the free USDA FoodData
+Central database.
 
 ## Pages
 
@@ -12,7 +13,7 @@ any static host such as GitHub Pages.
 | `login.html` | Sign in or create an account (email and password; Google and Apple buttons appear once enabled in Supabase), password reset |
 | `onboarding.html` | First-run wizard: age, sex, height, weight, activity and goal give daily calorie and macro targets (Mifflin-St Jeor), then a short tour of the app |
 | `dashboard.html` | Today at a glance: macros left, latest weight, today's workout, quick weigh-in, this week |
-| `meals.html` | Log meals and snacks with protein, carbs and fat; one-tap recent foods; copy the previous day |
+| `meals.html` | Log meals and snacks with calories, protein, carbs and fat, typed in or found in the USDA food database (pick a food and an amount); one-tap recent foods; copy the previous day |
 | `weight.html` | Log weigh-ins; graph over 1M / 3M / 6M / 1Y / All with goal line; history table |
 | `training.html` | Build routines, schedule a weekly split, log weight and reps (pre-filled from last session), history and personal bests |
 | `health.html` | Log mild or severe sickness, when it started and how long it lasts |
@@ -35,3 +36,5 @@ The key in `js/core.js` is Supabase's *publishable* key, which is meant to be
 public. Never put the *secret* (service role) key in this repository.
 
 Turning on Google or Apple sign-in: see [docs/SOCIAL_SIGN_IN.md](docs/SOCIAL_SIGN_IN.md).
+
+Food search and the free USDA key it needs: see [docs/FOOD_SEARCH.md](docs/FOOD_SEARCH.md).

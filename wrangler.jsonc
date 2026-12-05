@@ -1,12 +1,19 @@
 {
-  // Cloudflare Workers config: serves this folder as a static site.
+  // Cloudflare Workers config: serves this folder as a static site, plus the
+  // small Worker in worker/index.js for /api/* (food search using the free
+  // USDA FoodData Central database).
+  // The USDA key is a Worker secret (USDA_API_KEY) set in the Cloudflare
+  // dashboard, never in this file.
   "name": "macrofitness",
+  "main": "worker/index.js",
   "compatibility_date": "2026-12-01",
   "observability": {
     "enabled": true
   },
   "assets": {
     "directory": ".",
-    "not_found_handling": "404-page"
+    "binding": "ASSETS",
+    "not_found_handling": "404-page",
+    "run_worker_first": ["/api/*"]
   }
 }

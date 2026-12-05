@@ -173,6 +173,23 @@ textarea { resize: vertical; min-height: 70px; }
 .segmented button:hover { color: var(--text); }
 .segmented button.active { background: var(--surface-3); color: var(--text); }
 
+/* USDA food search (meals page) */
+.food-results { list-style: none; margin: .5rem 0 0; padding: 0; max-height: 360px; overflow-y: auto; }
+.food-results button {
+  display: flex; align-items: center; gap: .6rem; width: 100%; text-align: left;
+  padding: .6rem .75rem; border: 0; border-bottom: 1px solid var(--border); background: transparent;
+  color: var(--text); font: inherit; cursor: pointer; border-radius: 8px;
+}
+.food-results button:hover, .food-results button:focus-visible { background: var(--surface-2); }
+.food-results .grow { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.food-results .title { overflow-wrap: anywhere; }
+.food-results .tag { font-size: .72rem; padding: .1rem .45rem; border-radius: 6px; background: var(--surface-3); color: var(--muted); }
+.nowrap { white-space: nowrap; }
+.food-picked { margin-top: 1rem; padding: 1rem; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-2); }
+.card h2 .segmented { font-weight: 400; }
+.card h2:has(.segmented) { flex-wrap: wrap; }
+[hidden] { display: none !important; }
+
 /* Option cards (onboarding choices) */
 .options { display: grid; gap: .75rem; }
 .option {

@@ -154,7 +154,7 @@
   // Weigh-in reminder push notifications. Each device that turns them on gets a
   // row in public.push_reminders; the Cloudflare Worker sends the pushes
   // (worker/reminders.js) and /sw.js shows them.
-  const VAPID_PUBLIC_KEY = 'BGr3-rCsMnmTCcEHCWpB8kKa65IJDRZw7wCx9GS9c51x-CFPEwRw83tIcMwYd4e84zJkN1KDoJca1_q7LY_4uLA';
+  const VAPID_PUBLIC_KEY = 'BL48oLvBoBaTwPa1ETsrq3WgZxpwLmM_DLD9bxnrKRhCBAF3lvSyU7TryhAJwiYUEIMSqHUy9jVh_eRZdtFud5M';
 
   function b64urlToBytes(s) {
     const bin = atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4));

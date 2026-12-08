@@ -14,7 +14,7 @@
 //   SUPABASE_SECRET_KEY  secret: Supabase secret / service_role key, used only
 //                        here to read every user's reminder settings
 
-export const VAPID_PUBLIC_KEY = 'BGr3-rCsMnmTCcEHCWpB8kKa65IJDRZw7wCx9GS9c51x-CFPEwRw83tIcMwYd4e84zJkN1KDoJca1_q7LY_4uLA';
+export const VAPID_PUBLIC_KEY = 'BL48oLvBoBaTwPa1ETsrq3WgZxpwLmM_DLD9bxnrKRhCBAF3lvSyU7TryhAJwiYUEIMSqHUy9jVh_eRZdtFud5M';
 const DEFAULT_SUBJECT = 'https://github.com/Jirk-Nowitzki/MacroFitness';
 const WINDOW_MINUTES = 60;   // send any time within an hour after the chosen time
 const MAX_PUSHES_PER_RUN = 40; // stay under Cloudflare's free-plan subrequest limit

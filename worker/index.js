@@ -10,9 +10,17 @@
 //
 // The page does the maths (amount × values per 100 g).
 //
+//   POST /api/reminders/test         send a test weigh-in reminder to this device
+//
+// It also sends weigh-in reminder notifications every 15 minutes (Cron
+// Trigger in wrangler.jsonc); see worker/reminders.js.
+//
 // Configuration (Cloudflare dashboard, never in this file):
 //   USDA_API_KEY  secret, free from https://fdc.nal.usda.gov/api-key-signup
+//   VAPID_PRIVATE_KEY, SUPABASE_SECRET_KEY  secrets for reminders (docs/REMINDERS.md)
 // Only signed-in MacroFitness users (valid Supabase session) can call it.
+
+import { sendDueReminders, sendTest } from './reminders.js';
 
 const SUPABASE_URL = 'https://snxcugutvkmgnjqbsvir.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_Y1BbTWuSWiUOvgT1ayY9lA_MLbKCXrE';
@@ -22,25 +30,37 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(request);
-    if (request.method !== 'GET') return json({ error: 'Use GET' }, 405, { Allow: 'GET' });
     try {
+      if (url.pathname === '/api/reminders/test') {
+        if (request.method !== 'POST') return json({ error: 'Use POST' }, 405, { Allow: 'POST' });
+        const authError = await checkSignedIn(request);
+        if (authError) return authError;
+        const r = await sendTest(request, env, SUPABASE_URL, SUPABASE_KEY);
+        return json(r.body, r.status);
+      }
       const search = url.pathname === '/api/foods/search';
       const one = url.pathname.match(/^\/api\/foods\/(\d{1,10})$/);
       if (!search && !one) return json({ error: 'Not found' }, 404);
+      if (request.method !== 'GET') return json({ error: 'Use GET' }, 405, { Allow: 'GET' });
       const authError = await checkSignedIn(request);
       if (authError) return authError;
       const usda = usdaClient(env.USDA_API_KEY || 'DEMO_KEY');
       return search ? await searchFoods(usda, url.searchParams.get('q')) : await getFood(usda, Number(one[1]));
     } catch (err) {
-      console.error('food lookup failed', err);
+      console.error('api request failed', err);
       return json({ error: err.userMessage || 'Something went wrong. Try again.' }, err.status || 500);
     }
+  },
+
+  // Cron Trigger (every 15 minutes): weigh-in reminders.
+  async scheduled(controller, env, ctx) {
+    ctx.waitUntil(sendDueReminders(env, SUPABASE_URL, new Date(controller.scheduledTime || Date.now())).catch(err => console.error('reminders failed', err)));
   },
 };
 
 async function checkSignedIn(request) {
   const auth = request.headers.get('Authorization') || '';
-  if (!/^Bearer \S+$/.test(auth)) return json({ error: 'Sign in to search foods.' }, 401);
+  if (!/^Bearer \S+$/.test(auth)) return json({ error: 'Please sign in first.' }, 401);
   const who = await fetch(SUPABASE_URL + '/auth/v1/user', { headers: { apikey: SUPABASE_KEY, Authorization: auth } });
   return who.ok ? null : json({ error: 'Your session has expired. Sign in again.' }, 401);
 }

@@ -5,6 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="color-scheme" content="dark">
   <title>Weight · MacroFitness</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <meta name="theme-color" content="#0d0f12">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <link rel="stylesheet" href="css/app.css">
 </head>
 <body>
@@ -15,6 +21,7 @@
           <h1>Weight</h1>
           <p>Weigh in a few times a week. The trend over weeks is what counts.</p>
         </div>
+        <a class="btn btn-sm" href="settings.html#reminders" id="remind-link" hidden>🔔 Remind me to weigh in</a>
       </div>
 
       <div class="grid grid-4" id="stats" style="margin-bottom:1.25rem"></div>
@@ -64,6 +71,10 @@
     MF.initPage('weight').then(function (account) {
       if (!account) return;
       const { Store, Dates, Units, esc, $, $$, fmtN, sortedWeights } = MF;
+      // Offer reminders when they're off on this device.
+      if (MF.Reminders.supported() || MF.Reminders.iosNeedsInstall()) {
+        MF.Reminders.get().then(r => { $('#remind-link').hidden = !!r; }).catch(() => { $('#remind-link').hidden = false; });
+      }
       let range = 90;
 
       $('#date').value = Dates.today();

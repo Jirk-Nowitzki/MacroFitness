@@ -188,6 +188,15 @@ textarea { resize: vertical; min-height: 70px; }
 .food-picked { margin-top: 1rem; padding: 1rem; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-2); }
 .card h2 .segmented { font-weight: 400; }
 .card h2:has(.segmented) { flex-wrap: wrap; }
+/* Weigh-in reminders (settings) */
+.day-picker { display: flex; flex-wrap: wrap; gap: .4rem; }
+.day-picker .day {
+  min-width: 3rem; padding: .45rem .6rem; border-radius: 8px; border: 1px solid var(--border);
+  background: var(--bg); color: var(--muted); font: inherit; font-size: .88rem; font-weight: 600; cursor: pointer;
+}
+.day-picker .day.on { background: var(--accent-dim); border-color: var(--accent); color: var(--accent); }
+#rem-state.on { color: var(--accent); border-color: var(--accent); }
+#reminders { scroll-margin-top: 6rem; }
 [hidden] { display: none !important; }
 
 /* Option cards (onboarding choices) */

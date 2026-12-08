@@ -18,7 +18,8 @@ Central database.
 | `training.html` | Build routines, schedule a weekly split, log weight and reps (pre-filled from last session), history and personal bests |
 | `health.html` | Log mild or severe sickness, when it started and how long it lasts |
 | `calendar.html` | Monthly view of meals, weigh-ins, workouts and sick days, with day details and a month summary |
-| `settings.html` | Edit details, recalculate or customise targets, export/import a backup, replay the tour, delete your data |
+| `sw.js`, `manifest.webmanifest` | Service worker that shows weigh-in reminder notifications; app manifest and icons (lets iPhone users add the site to the Home Screen) |
+| `settings.html` | Edit details, recalculate or customise targets, weigh-in reminders, export/import a backup, replay the tour, delete your data |
 
 ## Accounts and data
 
@@ -38,3 +39,5 @@ public. Never put the *secret* (service role) key in this repository.
 Turning on Google or Apple sign-in: see [docs/SOCIAL_SIGN_IN.md](docs/SOCIAL_SIGN_IN.md).
 
 Food search and the free USDA key it needs: see [docs/FOOD_SEARCH.md](docs/FOOD_SEARCH.md).
+
+Weigh-in reminder notifications and their setup: see [docs/REMINDERS.md](docs/REMINDERS.md).

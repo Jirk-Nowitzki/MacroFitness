@@ -5,6 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="color-scheme" content="dark">
   <title>Settings · MacroFitness</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <meta name="theme-color" content="#0d0f12">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <link rel="stylesheet" href="css/app.css">
 </head>
 <body>
@@ -67,6 +73,25 @@
             </form>
           </section>
 
+          <section class="card" id="reminders">
+            <h2>Weigh-in reminders <span class="spacer"></span><span class="pill" id="rem-state">Off</span></h2>
+            <p class="muted small" style="margin-bottom:1rem">Get a notification on this device when it's time to weigh yourself. No reminder is sent on days you've already logged your weight.</p>
+            <div class="field" style="max-width:180px">
+              <label for="rem-time">Time</label>
+              <input id="rem-time" type="time" value="07:00" required>
+            </div>
+            <div class="field">
+              <label id="rem-days-label">Days</label>
+              <div class="day-picker" id="rem-days" role="group" aria-labelledby="rem-days-label"></div>
+            </div>
+            <div class="row">
+              <button class="btn btn-primary" type="button" id="rem-save">Turn on reminders</button>
+              <button class="btn" type="button" id="rem-test" hidden>Send a test</button>
+              <button class="btn" type="button" id="rem-off" hidden>Turn off</button>
+            </div>
+            <p class="small muted" id="rem-status" role="status" aria-live="polite" style="margin-top:.75rem"></p>
+          </section>
+
           <section class="card">
             <h2>Your data</h2>
             <p class="muted small" style="margin-bottom:1rem">Your data is saved to your account, so it's there on any device you sign in on. You can also download a backup.</p>
@@ -95,6 +120,63 @@
     MF.initPage('settings').then(function (account) {
       if (!account) return;
       const { Store, Units, ACTIVITY, GOALS, DIETS, calcPlan, esc, $, $$, num, fmtN, kcal, sortedWeights } = MF;
+
+      // ---- Weigh-in reminders (push notifications on this device) ----
+      const { Reminders } = MF;
+      const DAY_ORDER = [1, 2, 3, 4, 5, 6, 0];
+      const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+      $('#rem-days').innerHTML = DAY_ORDER.map(d => '<button type="button" class="day on" data-day="' + d + '" aria-pressed="true">' + DAY_NAMES[d] + '</button>').join('');
+      $('#rem-days').addEventListener('click', e => {
+        const b = e.target.closest('[data-day]');
+        if (!b) return;
+        const on = !b.classList.contains('on');
+        b.classList.toggle('on', on); b.setAttribute('aria-pressed', on);
+      });
+      const chosenDays = () => $$('#rem-days .day.on').map(b => Number(b.dataset.day));
+      function showReminder(r) {
+        $('#rem-state').textContent = r ? 'On' : 'Off';
+        $('#rem-state').classList.toggle('on', !!r);
+        $('#rem-save').textContent = r ? 'Save changes' : 'Turn on reminders';
+        $('#rem-test').hidden = $('#rem-off').hidden = !r;
+        if (r) {
+          $('#rem-time').value = r.time;
+          $$('#rem-days .day').forEach(b => { const on = r.days.includes(Number(b.dataset.day)); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+        }
+      }
+      function remStatus(text) { $('#rem-status').textContent = text || ''; }
+      function remHint() {
+        if (!Reminders.supported()) return 'This browser can\'t show notifications from websites. Try Chrome, Edge, Firefox or Safari.';
+        if (Reminders.iosNeedsInstall()) return 'On iPhone and iPad: tap Share → Add to Home Screen, open MacroFitness from your Home Screen, then turn reminders on there.';
+        if (Reminders.permission() === 'denied') return 'Notifications are blocked for this site. Allow them in your browser\'s site settings to use reminders.';
+        return '';
+      }
+      remStatus(remHint());
+      Reminders.get().then(showReminder).catch(e => console.error('reminder load failed', e));
+      async function remBusy(fn) {
+        $$('#reminders button').forEach(b => { b.disabled = true; });
+        try { await fn(); } catch (e) { remStatus(e.message); } finally { $$('#reminders button').forEach(b => { b.disabled = false; }); }
+      }
+      $('#rem-save').addEventListener('click', () => remBusy(async () => {
+        const time = $('#rem-time').value, days = chosenDays();
+        if (!/^\d{2}:\d{2}$/.test(time)) throw new Error('Choose a time.');
+        if (!days.length) throw new Error('Pick at least one day.');
+        const wasOn = $('#rem-state').textContent === 'On';
+        await Reminders.save({ time, days });
+        showReminder({ time, days });
+        remStatus('');
+        MF.toast(wasOn ? 'Reminder updated' : 'Reminders on: you\'ll be reminded at ' + time);
+      }));
+      $('#rem-test').addEventListener('click', () => remBusy(async () => {
+        await Reminders.test();
+        remStatus('Test sent. It should appear in a few seconds.');
+      }));
+      $('#rem-off').addEventListener('click', () => remBusy(async () => {
+        await Reminders.disable();
+        showReminder(null);
+        remStatus('');
+        MF.toast('Reminders off on this device');
+      }));
+      if (location.hash === '#reminders') setTimeout(() => $('#reminders').scrollIntoView({ block: 'start' }), 0);
 
       $('#activity').innerHTML = Object.entries(ACTIVITY).map(([k, a]) => '<option value="' + k + '">' + a.label + ': ' + a.desc + '</option>').join('');
       $('#goal').innerHTML = Object.entries(GOALS).map(([k, g]) => '<option value="' + k + '">' + g.label + (g.adjust ? ' (' + g.desc + ')' : '') + '</option>').join('');

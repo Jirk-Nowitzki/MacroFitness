@@ -119,6 +119,7 @@
       user = data.user;
     },
     async signOut() {
+      await Reminders.forgetDevice(); // a shared device shouldn't keep reminding the previous user
       if (user && cache && cache.dirty) await pushRemote();
       if (user && cache && !cache.dirty) localStorage.removeItem(cacheKey());
       await sb.auth.signOut();
@@ -126,6 +127,8 @@
     },
     /** Delete all of this user's MacroFitness data, then sign out. */
     async deleteData() {
+      await Reminders.forgetDevice();
+      await sb.from('push_reminders').delete().eq('user_id', user.id);
       const { error } = await sb.from('user_data').delete().eq('user_id', user.id);
       if (error) throw error;
       localStorage.removeItem(cacheKey());
@@ -146,6 +149,123 @@
 
   // Try to sync anything unsaved when the user leaves or hides the page.
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') pushRemote(); });
+
+  // -------------------------------------------------------------- reminders
+  // Weigh-in reminder push notifications. Each device that turns them on gets a
+  // row in public.push_reminders; the Cloudflare Worker sends the pushes
+  // (worker/reminders.js) and /sw.js shows them.
+  const VAPID_PUBLIC_KEY = 'BGr3-rCsMnmTCcEHCWpB8kKa65IJDRZw7wCx9GS9c51x-CFPEwRw83tIcMwYd4e84zJkN1KDoJca1_q7LY_4uLA';
+
+  function b64urlToBytes(s) {
+    const bin = atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4));
+    return Uint8Array.from(bin, c => c.charCodeAt(0));
+  }
+
+  const Reminders = {
+    supported() { return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window && window.isSecureContext; },
+    isIOS() { return /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1); },
+    installed() { return (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true; },
+    /** iPhone/iPad only allow web push once the site is added to the Home Screen. */
+    iosNeedsInstall() { return this.isIOS() && !this.installed(); },
+    permission() { return 'Notification' in window ? Notification.permission : 'unsupported'; },
+
+    async subscription() {
+      if (!('serviceWorker' in navigator)) return null;
+      const reg = await navigator.serviceWorker.getRegistration('/');
+      return reg && reg.pushManager ? reg.pushManager.getSubscription() : null;
+    },
+
+    /** This device's reminder: { time: 'HH:MM', days: [0..6] }, or null when off. */
+    async get() {
+      if (!user) return null;
+      const sub = await this.subscription();
+      if (!sub) return null;
+      const { data, error } = await sb.from('push_reminders').select('remind_at, days').eq('endpoint', sub.endpoint).maybeSingle();
+      if (error) throw error;
+      return data ? { time: String(data.remind_at).slice(0, 5), days: data.days } : null;
+    },
+
+    /** Turn reminders on for this device, or change the time and days. Call from a click. */
+    async save(settings) {
+      if (!this.supported()) throw new Error('This browser can\'t show notifications from websites.');
+      if (this.iosNeedsInstall()) throw new Error('On iPhone and iPad, add MacroFitness to your Home Screen first (Share → Add to Home Screen), then open it from there.');
+      // Ask first, while the click still counts as the user's action.
+      const permission = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
+      if (permission !== 'granted') {
+        throw new Error(permission === 'denied'
+          ? 'Notifications are blocked for this site. Allow them in your browser\'s site settings, then try again.'
+          : 'Allow notifications to get reminders.');
+      }
+      const reg = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+      await navigator.serviceWorker.ready;
+      const subscribe = () => reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64urlToBytes(VAPID_PUBLIC_KEY) });
+      const upsert = sub => {
+        const j = sub.toJSON();
+        return sb.from('push_reminders').upsert({
+          user_id: user.id,
+          endpoint: j.endpoint,
+          p256dh: (j.keys && j.keys.p256dh) || '',
+          auth: (j.keys && j.keys.auth) || '',
+          remind_at: settings.time,
+          days: settings.days,
+          timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+          last_sent_on: null,
+        }, { onConflict: 'endpoint' });
+      };
+      let sub = (await reg.pushManager.getSubscription()) || (await subscribe());
+      let { error } = await upsert(sub);
+      if (error && error.code === '42501') {
+        // This browser's subscription still belongs to another account: start a fresh one.
+        await sub.unsubscribe();
+        sub = await subscribe();
+        ({ error } = await upsert(sub));
+      }
+      if (error) {
+        console.error('MacroFitness reminder save failed', error);
+        throw new Error(/push_reminders/.test(error.message || '')
+          ? 'Reminders aren\'t set up on the server yet.'
+          : 'Couldn\'t save your reminder. Check your connection and try again.');
+      }
+    },
+
+    /** Turn reminders off for this device. */
+    async disable() {
+      const sub = await this.subscription();
+      if (!sub) return;
+      const { error } = await sb.from('push_reminders').delete().eq('endpoint', sub.endpoint);
+      if (error) throw new Error('Couldn\'t turn reminders off. Check your connection and try again.');
+      await sub.unsubscribe();
+    },
+
+    /** Like disable(), but never throws (used when signing out). */
+    async forgetDevice() {
+      try {
+        const sub = await this.subscription();
+        if (!sub) return;
+        if (sb && user) await sb.from('push_reminders').delete().eq('endpoint', sub.endpoint);
+        await sub.unsubscribe();
+      } catch (e) { console.error('MacroFitness reminder cleanup failed', e); }
+    },
+
+    /** Ask the server to send this device a reminder right now. */
+    async test() {
+      const sub = await this.subscription();
+      if (!sub) throw new Error('Turn reminders on first.');
+      const { data } = await sb.auth.getSession();
+      const token = data && data.session && data.session.access_token;
+      let res;
+      try {
+        res = await fetch('/api/reminders/test', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + (token || '') },
+          body: JSON.stringify({ endpoint: sub.endpoint }),
+        });
+      } catch (_) { throw new Error('Could not reach the server. Check your connection.'); }
+      let body = null;
+      try { body = await res.json(); } catch (_) { /* not JSON */ }
+      if (!res.ok) throw new Error((body && body.error) || 'Couldn\'t send a test notification.');
+    },
+  };
 
   // ------------------------------------------------------------------ dates
   const pad = n => String(n).padStart(2, '0');
@@ -353,7 +473,7 @@
 
   window.MF = {
     SUPABASE: { url: SUPABASE_URL, key: SUPABASE_KEY },
-    Store, Dates, Units, ACTIVITY, GOALS, DIETS, calcPlan, kcal, sicknessOn,
+    Store, Reminders, Dates, Units, ACTIVITY, GOALS, DIETS, calcPlan, kcal, sicknessOn,
     esc, $, $$, num, fmtN, signed, round, toast, initPage, footerHTML, query, macroBar, dayTotals, sortedWeights
   };
 })();

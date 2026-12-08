@@ -161,6 +161,14 @@
     return Uint8Array.from(bin, c => c.charCodeAt(0));
   }
 
+  // True unless the subscription was made with a different VAPID public key.
+  function usesCurrentKey(sub) {
+    const k = sub && sub.options && sub.options.applicationServerKey;
+    if (!k) return true; // browser doesn't say: assume it matches
+    const a = new Uint8Array(k), b = b64urlToBytes(VAPID_PUBLIC_KEY);
+    return a.length === b.length && a.every((x, i) => x === b[i]);
+  }
+
   const Reminders = {
     supported() { return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window && window.isSecureContext; },
     isIOS() { return /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1); },
@@ -182,7 +190,12 @@
       if (!sub) return null;
       const { data, error } = await sb.from('push_reminders').select('remind_at, days').eq('endpoint', sub.endpoint).maybeSingle();
       if (error) throw error;
-      return data ? { time: String(data.remind_at).slice(0, 5), days: data.days } : null;
+      const r = data ? { time: String(data.remind_at).slice(0, 5), days: data.days } : null;
+      // Subscribed with an old key (the site's key changed): renew it quietly.
+      if (r && !usesCurrentKey(sub) && Notification.permission === 'granted') {
+        try { await this.save(r); } catch (e) { console.error('MacroFitness reminder key renewal failed', e); }
+      }
+      return r;
     },
 
     /** Turn reminders on for this device, or change the time and days. Call from a click. */
@@ -212,7 +225,15 @@
           last_sent_on: null,
         }, { onConflict: 'endpoint' });
       };
-      let sub = (await reg.pushManager.getSubscription()) || (await subscribe());
+      let sub = await reg.pushManager.getSubscription();
+      let staleEndpoint = null;
+      if (sub && !usesCurrentKey(sub)) {
+        // Made with an old key: the push service would refuse our pushes.
+        staleEndpoint = sub.endpoint;
+        await sub.unsubscribe();
+        sub = null;
+      }
+      if (!sub) sub = await subscribe();
       let { error } = await upsert(sub);
       if (error && error.code === '42501') {
         // This browser's subscription still belongs to another account: start a fresh one.
@@ -226,6 +247,7 @@
           ? 'Reminders aren\'t set up on the server yet.'
           : 'Couldn\'t save your reminder. Check your connection and try again.');
       }
+      if (staleEndpoint) await sb.from('push_reminders').delete().eq('endpoint', staleEndpoint);
     },
 
     /** Turn reminders off for this device. */

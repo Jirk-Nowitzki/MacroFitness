@@ -82,18 +82,28 @@ export async function vapidToken(endpoint, privateKey, subject = DEFAULT_SUBJECT
   return unsigned + '.' + b64url(sig);
 }
 
-/** Send an empty push. Resolves to 'sent', 'gone' (subscription expired) or 'failed'. */
+/**
+ * Send an empty push. Resolves to { result, status, detail }, where result is
+ * 'sent', 'gone' (subscription expired) or 'failed'.
+ */
 export async function sendPush(endpoint, env) {
-  if (!isPushEndpoint(endpoint)) return 'gone';
+  if (!isPushEndpoint(endpoint)) return { result: 'gone', status: 0, detail: 'not a push service address' };
   const jwt = await vapidToken(endpoint, env.VAPID_PRIVATE_KEY, env.VAPID_SUBJECT || DEFAULT_SUBJECT);
   const res = await fetch(endpoint, {
     method: 'POST',
     headers: { Authorization: 'vapid t=' + jwt + ', k=' + VAPID_PUBLIC_KEY, TTL: '3600', Urgency: 'normal', 'Content-Length': '0' },
   });
-  if (res.ok) return 'sent';
-  if (res.status === 404 || res.status === 410) return 'gone';
-  console.error('push failed', res.status, await res.text().catch(() => ''));
-  return 'failed';
+  if (res.ok) return { result: 'sent', status: res.status, detail: '' };
+  const detail = (await res.text().catch(() => '')).replace(/\s+/g, ' ').trim().slice(0, 200);
+  if (res.status === 404 || res.status === 410) return { result: 'gone', status: res.status, detail };
+  console.error('push failed', res.status, detail);
+  return { result: 'failed', status: res.status, detail };
+}
+
+// Push services answer 401/403 when the subscription was made with a different
+// VAPID public key than the one signing the push (e.g. after a key change).
+export function isKeyMismatch(status, detail) {
+  return (status === 401 || status === 403) && /key|credential|sender|vapid|jwt|token|authori/i.test(detail || '');
 }
 
 // ---------------------------------------------------------------- supabase (server side)
@@ -139,7 +149,7 @@ export async function sendDueReminders(env, supabaseUrl, now = new Date()) {
     if (weighed.has(row.user_id) && weighed.get(row.user_id).has(date)) { skipped++; mark(date, row.id); continue; }
     if (pushes >= MAX_PUSHES_PER_RUN) break; // the rest go out on the next run (still inside the window)
     pushes++;
-    const result = await sendPush(row.endpoint, env);
+    const { result } = await sendPush(row.endpoint, env);
     if (result === 'sent') { sent++; mark(date, row.id); }
     else if (result === 'gone') gone.push(row.id);
     // 'failed': try again on the next run
@@ -168,8 +178,9 @@ export async function sendTest(request, env, supabaseUrl, publishableKey) {
   });
   const rows = res.ok ? await res.json() : [];
   if (!rows.length) return { status: 404, body: { error: 'Save your reminder first, then send a test.' } };
-  const result = await sendPush(endpoint, env);
+  const { result, status, detail } = await sendPush(endpoint, env);
   if (result === 'sent') return { status: 200, body: { ok: true } };
   if (result === 'gone') return { status: 410, body: { error: 'This device\'s subscription has expired. Turn reminders off and on again.' } };
-  return { status: 502, body: { error: 'The push service didn\'t accept the notification. Try again.' } };
+  if (isKeyMismatch(status, detail)) return { status: 409, body: { error: 'This device was set up with an old key. Press Turn off, then Turn on reminders, then send a test again.' } };
+  return { status: 502, body: { error: 'The push service didn\'t accept the notification (error ' + status + (detail ? ': ' + detail : '') + ').' } };
 }
